@@ -34,20 +34,25 @@ if not exist .venv\Scripts\python.exe (
 )
 
 :: 3. Gerekli kutuphaneler kurulu mu?
-.venv\Scripts\python.exe -c "import cv2, mediapipe, pygame, sounddevice, scipy" >nul 2>&1
+.venv\Scripts\python.exe -c "import cv2, mediapipe, pygame, sounddevice, scipy, PIL" >nul 2>&1
 if errorlevel 1 (
     echo [BILGI] Gerekli ses ve goruntu kutuphaneleri yukleniyor, lutfen bekleyin...
     .venv\Scripts\python.exe -m pip install --upgrade pip --quiet
     .venv\Scripts\python.exe -m pip install -r requirements.txt --quiet
 )
 
-:: 4. Acilista GitHub'dan otomatik guncelleme kontrolu
+:: 4. Acilista GitHub'dan otomatik guncelleme kontrolu (Yerel degisiklik varsa ezme!)
 echo [GUNCELLEME] GitHub uzerinden en son surum kontrol ediliyor...
 if exist .git (
     where git >nul 2>&1
     if not errorlevel 1 (
-        git fetch origin main >nul 2>&1
-        git reset --hard origin/main >nul 2>&1
+        for /f "delims=" %%i in ('git status --porcelain 2^>nul') do set HAS_LOCAL_CHANGES=1
+        if defined HAS_LOCAL_CHANGES (
+            echo [BILGI] Yerel test degisiklikleri algilandi, otomatik sifirlama atlandi.
+        ) else (
+            git fetch origin main >nul 2>&1
+            git reset --hard origin/main >nul 2>&1
+        )
     )
 ) else (
     .venv\Scripts\python.exe -c "from core.updater import AutoUpdater; u = AutoUpdater(); info = u.check_for_updates(); u.apply_update() if info.get('has_update') else None" >nul 2>&1

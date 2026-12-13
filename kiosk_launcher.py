@@ -18,9 +18,10 @@ import mediapipe  # noqa: F401
 from mediapipe.tasks import python as mp_python  # noqa: F401
 from mediapipe.tasks.python import vision as mp_vision  # noqa: F401
 import numpy  # noqa: F401
+from PIL import Image, ImageDraw, ImageFilter, ImageFont  # noqa: F401
 import pygame  # noqa: F401
 import scipy  # noqa: F401
-from scipy import signal  # noqa: F401
+from scipy import ndimage, signal  # noqa: F401
 import sounddevice  # noqa: F401
 
 

@@ -1,16 +1,12 @@
 """
-VFX Renderer & RTX Edition Visual Engine
-Kullanıcının tek tuşla ([V]) seçebileceği 5 Görsel & Performans Modu:
-1. PERFORMANS / SADE MOD (Max FPS): Ham kamera, sıfır partikül, sadece net geometrik hedef.
-2. DENGELİ AR STÜDYO: Yarı saydam modern enstrüman pedleri, akıcı el izleri, optimize partiküller.
-3. SİNEMATİK SAHNE: Dark-Stage filtresi, neon kuyruklu yıldız izleri, kıvılcımlar ve ritim nabzı.
-4. HAYALET / SADECE NEON: Kamera görüntüsü gizlenir, siber uzayda neon el iskeleti ve hologramlar parlar.
-5. RTX AI KONSER SAHNESİ (RTX Edition):
-   - Gerçek zamanlı MediaPipe AI Selfie Segmentation ile kullanıcının odasını (arka planı) siler,
-     yerine vuruşlarla parlayan Lazerli Cyberpunk Konser Sahnesi koyar!
-   - Oyuncunun vücudunun etrafına gerçek zamanlı Neon Rim-Light (Aura Konturu) çizer.
-   - Ekran üzerinde HDR Bloom / Additive Glow parlama katmanı çalıştırır.
+AirBeat Studio — Pro VFX, Responsive Kiosk Lobby (16:9 & 9:16) & Cinematic Renderer
+-----------------------------------------------------------------------------------
+- Hem Yatay Sahne (1280x720 / 16:9) hem Dikey Kiosk Totem (720x1280 / 9:16) tam duyarlı tasarım
+- Lobide 3 kademeli Zorluk Seçici (Çocuk / Kolay · Standart · Usta / Hızlı)
+- Tek tıkla Dikey Kiosk <-> Yatay Sahne geçişi
 """
+
+from __future__ import annotations
 
 from dataclasses import dataclass
 import math
@@ -28,6 +24,8 @@ import pygame
 
 from core.hand_tracker import HAND_CONNECTIONS, HandPhysicsState
 from core.paths import get_resource_path
+from core.rhythm_game import DIFFICULTY_PROFILES
+from ui.pro_ui import Palette, ProUI
 
 
 @dataclass
@@ -53,44 +51,115 @@ class Particle:
 
 
 class VisualMode:
-    PERFORMANCE_MINIMAL = 0   # 1: Sade / Performans
-    BALANCED_STUDIO = 1       # 2: Dengeli AR Stüdyo
-    CINEMATIC_STAGE = 2       # 3: Sinematik Sahne
-    CYBER_NEON_ONLY = 3       # 4: Sadece Neon (Gizlilik Modu)
-    RTX_AI_CONCERT_STAGE = 4  # 5: RTX AI Konser Sahnesi (Arka Plan Silme + Lazer + HDR Bloom)
+    PERFORMANCE_MINIMAL = 0
+    BALANCED_STUDIO = 1
+    CINEMATIC_STAGE = 2
+    CYBER_NEON_ONLY = 3
+    RTX_AI_CONCERT_STAGE = 4
 
     NAMES = [
-        "1: SADE / PERFORMANS (Max FPS)",
-        "2: DENGELI AR STUDYO",
-        "3: SINEMATIK SAHNE (Full VFX)",
-        "4: SADECE NEON (Hayalet Mod)",
-        "5: RTX AI KONSER SAHNESI (AI GreenScreen + HDR Bloom)",
+        "Sade Performans (Maks FPS)",
+        "Stüdyo Cam (Önerilen)",
+        "Sinematik Koyu Sahne",
+        "Siber Uzay (Kamera Gizli)",
+        "AI Konser Sahnesi (Arka Plan Silme)",
     ]
+
+
+INSTRUMENT_DISPLAY_META: Dict[str, Tuple[str, str, str, Tuple[int, int, int]]] = {
+    "BATERI": (
+        "Bateri",
+        "RİTİM & VURMALI SAHNESİ",
+        "Halkalar hedefe daraldığında ellerini sakin bir şekilde ilgili pade indir.",
+        Palette.SKY,
+    ),
+    "GITAR": (
+        "Gitar",
+        "3D GUITAR HERO SAHNESİ",
+        "Sol elin yüksekliğiyle şeridi tut, mücevher çizgiye ulaştığında sağ elinle tellere vur.",
+        Palette.EMERALD,
+    ),
+    "PIYANO": (
+        "Piyano",
+        "SYNTHESIA CAM KLAVYE",
+        "Yukarıdan süzülen ışıklı blok tuşa değdiğinde elini o bölgede hafifçe aşağı indir.",
+        Palette.VIOLET,
+    ),
+    "MAESTRO": (
+        "Orkestra",
+        "SENFONİ ŞEFİ (MAESTRO)",
+        "Sağ elinle altın halkalara vuruş ver, sol elini kaldırarak orkestrayı şahlandır.",
+        Palette.GOLD,
+    ),
+    "SYNTH": (
+        "Cyber DJ",
+        "ABLETON HANDTRACKING & SYNTH",
+        "Sağ elinle enerji hedeflerini yakala, sol el yüksekliğiyle canlı DJ filtresini yönet.",
+        Palette.CORAL,
+    ),
+}
 
 
 class VFXRenderer:
     def __init__(self, width: int = 1280, height: int = 720) -> None:
         self.width = width
         self.height = height
+        self.pro = ProUI(width=width, height=height)
+
         self.visual_mode: int = VisualMode.BALANCED_STUDIO
+        self.show_hand_skeleton: bool = False
+        self.show_hand_aura: bool = True
+        self.settings_tab: int = 0
+
         self.shockwaves: List[Shockwave] = []
         self.particles: List[Particle] = []
+        self.aura_particles: List[Particle] = []
         self.stage_pulse: float = 0.0
-        self.last_hit_note: str = "---"
-        self.last_hit_color: Tuple[int, int, int] = (0, 225, 255)
+        self.last_hit_note: str = ""
+        self.last_hit_color: Tuple[int, int, int] = Palette.SKY
         self.start_time = time.perf_counter()
+        self.start_hover_progress: float = 0.0
 
         pygame.font.init()
-        self.font_xs = pygame.font.SysFont("consolas", 14, bold=True)
-        self.font_sm = pygame.font.SysFont("segoeui", 16, bold=True)
-        self.font_md = pygame.font.SysFont("segoeui", 22, bold=True)
+        self.font_xs = pygame.font.SysFont("segoeui", 13, bold=True)
+        self.font_sm = pygame.font.SysFont("segoeui", 15, bold=True)
+        self.font_md = pygame.font.SysFont("segoeui", 20, bold=True)
         self.font_lg = pygame.font.SysFont("segoeui", 34, bold=True)
 
-        # RTX AI Segmenter (Gerçek zamanlı arka plan ayırma)
         self.segmenter: Optional[mp_vision.ImageSegmenter] = None
         self.last_seg_ms: int = 0
         self._init_rtx_segmenter()
+        self._rebuild_surfaces()
+
+    def resize(self, width: int, height: int) -> None:
+        self.width = width
+        self.height = height
+        self.pro.width = width
+        self.pro.height = height
+        self._rebuild_surfaces()
+
+    def _rebuild_surfaces(self) -> None:
+        self._vignette_play = self._build_vignette_surface(center_dim=28.0, edge_dim=175.0)
+        self._vignette_lobby = self._build_vignette_surface(center_dim=125.0, edge_dim=225.0)
         self._precompute_rtx_stage_template()
+
+    def _build_vignette_surface(self, center_dim: float, edge_dim: float) -> pygame.Surface:
+        y, x = np.ogrid[: self.height, : self.width]
+        nx = (x - self.width * 0.5) / (self.width * 0.5)
+        ny = (y - self.height * 0.5) / (self.height * 0.5)
+        dist = np.sqrt(nx * nx + ny * ny)
+        radial = np.clip(dist / 1.25, 0.0, 1.0) ** 1.5
+        total_a = np.clip(center_dim + (edge_dim - center_dim) * radial, 0, 240).astype(np.uint8)
+
+        surf = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
+        arr_rgb = pygame.surfarray.pixels3d(surf)
+        arr_a = pygame.surfarray.pixels_alpha(surf)
+        arr_rgb[:, :, 0] = 7
+        arr_rgb[:, :, 1] = 10
+        arr_rgb[:, :, 2] = 16
+        arr_a[:, :] = total_a.T
+        del arr_rgb, arr_a
+        return surf
 
     def _init_rtx_segmenter(self) -> None:
         seg_path = get_resource_path(os.path.join("core", "selfie_segmenter.tflite"))
@@ -104,110 +173,93 @@ class VFXRenderer:
                 )
                 self.segmenter = mp_vision.ImageSegmenter.create_from_options(opts)
             except Exception as e:
-                print(f"[VFXRenderer] RTX AI Segmenter baslatilamadi: {e}")
+                print(f"[VFXRenderer] AI Segmenter baslatilamadi: {e}")
 
     def _precompute_rtx_stage_template(self) -> None:
-        """RTX Konser Sahnesi için sinematik深 (derin) stadyum/synthwave arka plan matrisi."""
         y_idx = np.linspace(0.0, 1.0, self.height, dtype=np.float32)[:, None]
         x_idx = np.linspace(-1.0, 1.0, self.width, dtype=np.float32)[None, :]
-
-        # Üst kısım derin gece mavisi/mor, ufuk çizgisi parlak neon magenta/cyan
-        horizon = np.exp(-((y_idx - 0.62) ** 2) / 0.018)
-        r = np.clip(12 + 135 * horizon + 35 * (1.0 - y_idx), 0, 255).astype(np.uint8)
-        g = np.clip(10 + 45 * horizon + 18 * y_idx, 0, 255).astype(np.uint8)
-        b = np.clip(28 + 185 * horizon + 55 * (1.0 - np.abs(x_idx)), 0, 255).astype(np.uint8)
-
-        bg = np.stack([np.broadcast_to(r, (self.height, self.width)),
-                       np.broadcast_to(g, (self.height, self.width)),
-                       np.broadcast_to(b, (self.height, self.width))], axis=-1).copy()
-
-        # Perspektif Sahne Zemini Izgarası
-        horizon_y = int(self.height * 0.62)
-        for gy in range(horizon_y, self.height, 36):
-            cv2.line(bg, (0, gy), (self.width, gy), (90, 35, 130), 1)
-        for gx in range(-self.width, self.width * 2, 140):
-            cv2.line(bg, (self.width // 2 + (gx - self.width // 2) // 4, horizon_y), (gx, self.height), (75, 40, 120), 1)
-
-        self.rtx_stage_base_rgb = bg
+        horizon = np.exp(-((y_idx - 0.62) ** 2) / 0.02)
+        r = np.clip(10 + 75 * horizon + 18 * (1.0 - y_idx), 0, 255).astype(np.uint8)
+        g = np.clip(13 + 55 * horizon + 20 * y_idx, 0, 255).astype(np.uint8)
+        b = np.clip(24 + 135 * horizon + 45 * (1.0 - np.abs(x_idx)), 0, 255).astype(np.uint8)
+        self.rtx_stage_base_rgb = np.stack(
+            [
+                np.broadcast_to(r, (self.height, self.width)),
+                np.broadcast_to(g, (self.height, self.width)),
+                np.broadcast_to(b, (self.height, self.width)),
+            ],
+            axis=-1,
+        ).copy()
 
     def cycle_visual_mode(self) -> str:
         self.visual_mode = (self.visual_mode + 1) % len(VisualMode.NAMES)
         if self.visual_mode == VisualMode.PERFORMANCE_MINIMAL:
             self.particles.clear()
             self.shockwaves.clear()
+            self.aura_particles.clear()
         return VisualMode.NAMES[self.visual_mode]
 
-    def spawn_hit_vfx(
-        self,
-        x: int,
-        y: int,
-        color: Tuple[int, int, int],
-        intensity: float = 0.8,
-        label: str = "",
-    ) -> None:
-        if label:
-            self.last_hit_note = label
-        self.last_hit_color = color
-        self.stage_pulse = min(1.0, intensity * 0.95)
+    def draw_glow_disc(self, screen: pygame.Surface, cx: int, cy: int, radius: int, color: Tuple[int, int, int], alpha: int = 120) -> None:
+        self.pro.draw_glow(screen, cx, cy, radius, color, alpha=alpha)
 
-        max_r = 65.0 if self.visual_mode == VisualMode.PERFORMANCE_MINIMAL else (145.0 * intensity + 50.0)
-        self.shockwaves.append(
-            Shockwave(x=x, y=y, radius=18.0, max_radius=max_r, color=color, alpha=1.0, label=label)
-        )
+    def draw_glass_panel(
+        self,
+        screen: pygame.Surface,
+        rect: pygame.Rect,
+        bg_rgba: Tuple[int, int, int, int] = Palette.GLASS_BASE,
+        border_rgb: Tuple[int, int, int] = (255, 255, 255),
+        radius: int = 14,
+        border_w: int = 1,
+    ) -> None:
+        b_alpha = 45 if border_rgb == (255, 255, 255) else 130
+        self.pro.draw_card(screen, rect, bg_rgba=bg_rgba, border_rgba=(*border_rgb[:3], b_alpha), radius=radius, border_w=border_w)
+
+    def spawn_hit_vfx(self, x: int, y: int, color: Tuple[int, int, int], intensity: float = 0.85, label: str = "") -> None:
+        self.last_hit_color = color
+        self.stage_pulse = min(1.0, intensity * 0.9)
+        max_r = 65.0 if self.visual_mode == VisualMode.PERFORMANCE_MINIMAL else (115.0 * intensity + 42.0)
+        self.shockwaves.append(Shockwave(x=x, y=y, radius=18.0, max_radius=max_r, color=color, alpha=1.0, label=""))
 
         if self.visual_mode == VisualMode.PERFORMANCE_MINIMAL:
             return
 
-        count = (
-            12
-            if self.visual_mode == VisualMode.BALANCED_STUDIO
-            else int(34 * intensity + 10)
-        )
+        count = 14 if self.visual_mode == VisualMode.BALANCED_STUDIO else int(26 * intensity + 8)
         for _ in range(count):
             ang = random.uniform(0.0, math.tau)
-            spd = random.uniform(130.0, 520.0) * intensity
+            spd = random.uniform(110.0, 380.0) * intensity
             self.particles.append(
                 Particle(
                     x=float(x),
                     y=float(y),
                     vx=math.cos(ang) * spd,
-                    vy=math.sin(ang) * spd - 70.0,
+                    vy=math.sin(ang) * spd - 45.0,
                     color=color,
-                    size=random.uniform(3.5, 8.0),
+                    size=random.uniform(2.5, 5.8),
                     life=1.0,
                 )
             )
 
-    def render_camera_background(self, screen: pygame.Surface, bgr_mirrored: np.ndarray) -> None:
-        """Seçilen görsel moda göre arka planı veya RTX AI Sahnesini çizer."""
+    def render_camera_background(self, screen: pygame.Surface, bgr_mirrored: np.ndarray, in_lobby: bool = False) -> None:
         if self.visual_mode == VisualMode.CYBER_NEON_ONLY:
-            screen.fill((8, 10, 18))
-            grid_color = (22, 30, 52)
-            for gx in range(0, self.width, 80):
-                pygame.draw.line(screen, grid_color, (gx, 0), (gx, self.height), 1)
-            for gy in range(0, self.height, 80):
-                pygame.draw.line(screen, grid_color, (0, gy), (self.width, gy), 1)
+            screen.fill(Palette.BG_DEEP)
             return
 
         rgb = cv2.cvtColor(bgr_mirrored, cv2.COLOR_BGR2RGB)
-
         if self.visual_mode == VisualMode.RTX_AI_CONCERT_STAGE and self.segmenter is not None:
             rgb = self._render_rtx_ai_stage(rgb)
         elif self.visual_mode == VisualMode.CINEMATIC_STAGE:
-            rgb = (rgb.astype(np.uint16) * 140 // 255).astype(np.uint8)
+            rgb = (rgb.astype(np.uint16) * 115 // 255).astype(np.uint8)
+        elif self.visual_mode == VisualMode.BALANCED_STUDIO:
+            gray = np.mean(rgb, axis=2, keepdims=True).astype(np.uint16)
+            rgb = ((rgb.astype(np.uint16) * 3 + gray) // 4 * 190 // 255).astype(np.uint8)
 
         surf = pygame.surfarray.make_surface(np.transpose(rgb, (1, 0, 2)))
         screen.blit(surf, (0, 0))
+        if self.visual_mode != VisualMode.PERFORMANCE_MINIMAL:
+            screen.blit(self._vignette_lobby if in_lobby else self._vignette_play, (0, 0))
 
     def _render_rtx_ai_stage(self, rgb_frame: np.ndarray) -> np.ndarray:
-        """
-        RTX AI Konser Sahnesi:
-        1. Kullanıcının silüetini AI ile odadan ayırır.
-        2. Arkaya vuruş şiddetiyle (stage_pulse) parlayan Lazerli Konser Sahnesi yerleştirir.
-        3. Kullanıcının etrafına parlayan Neon Aura (Rim Light) çizer.
-        """
-        # Performans için segmentasyonu yarı çözünürlükte koşturup tam çözünürlüğe büyüt
-        small_rgb = cv2.resize(rgb_frame, (320, 180), interpolation=cv2.INTER_LINEAR)
+        small_rgb = cv2.resize(rgb_frame, (240, 240), interpolation=cv2.INTER_LINEAR)
         mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=small_rgb)
         ts_ms = int((time.perf_counter() - self.start_time) * 1000)
         if ts_ms <= self.last_seg_ms:
@@ -216,309 +268,477 @@ class VFXRenderer:
 
         seg_result = self.segmenter.segment_for_video(mp_img, ts_ms)
         mask_small = seg_result.category_mask.numpy_view()
-        # Model çıktısında kişi maskesini yumuşat
-        person_small = ((mask_small == 0) if np.mean(mask_small[60:140, 110:210]) < 0.5 else (mask_small > 0)).astype(np.uint8) * 255
-        person_Small_blur = cv2.GaussianBlur(person_small, (7, 7), 0)
-        mask_full = cv2.resize(person_Small_blur, (self.width, self.height), interpolation=cv2.INTER_LINEAR)
+        person_small = ((mask_small == 0) if np.mean(mask_small[80:160, 80:160]) < 0.5 else (mask_small > 0)).astype(np.uint8) * 255
+        person_blur = cv2.GaussianBlur(person_small, (7, 7), 0)
+        mask_full = cv2.resize(person_blur, (self.width, self.height), interpolation=cv2.INTER_LINEAR)
 
-        # Dinamik Konser Sahnesi + Lazer Işınları
         stage = self.rtx_stage_base_rgb.copy()
-        t_now = time.perf_counter() - self.start_time
-        pulse_boost = int(self.stage_pulse * 120)
-
-        # Sahne tavanından inen hareketli konser lazerleri
-        for beam_i in range(5):
-            bx_top = int(self.width * (0.15 + 0.175 * beam_i))
-            sway = int(math.sin(t_now * 2.2 + beam_i * 1.3) * 220)
-            bx_bot = bx_top + sway
-            l_col = (
-                min(255, self.last_hit_color[0] + pulse_boost),
-                min(255, self.last_hit_color[1] + pulse_boost // 2),
-                min(255, self.last_hit_color[2] + pulse_boost),
-            )
-            cv2.line(stage, (bx_top, 0), (bx_bot, self.height), l_col, 2 + int(self.stage_pulse * 5))
-
-        # Oyuncu Aura Konturu (Neon Rim-Light)
-        edges = cv2.Canny(mask_small, 60, 160)
-        edges_dilated = cv2.dilate(edges, np.ones((3, 3), np.uint8), iterations=1)
-        edges_full = cv2.resize(edges_dilated, (self.width, self.height), interpolation=cv2.INTER_NEAREST)
-
         alpha = (mask_full.astype(np.float32) / 255.0)[..., None]
-        comp = (rgb_frame.astype(np.float32) * alpha + stage.astype(np.float32) * (1.0 - alpha)).astype(np.uint8)
+        return (rgb_frame.astype(np.float32) * alpha + stage.astype(np.float32) * (1.0 - alpha)).astype(np.uint8)
 
-        # Neon Aura rengini oyuncunun konturuna bas
-        comp[edges_full > 0] = self.last_hit_color
-        return comp
+    def render_hands_and_vfx(self, screen: pygame.Surface, active_hands: List[HandPhysicsState], dt: float) -> None:
+        if self.show_hand_aura and self.visual_mode != VisualMode.PERFORMANCE_MINIMAL:
+            for hand in active_hands:
+                if len(hand.landmarks_px) <= 9:
+                    continue
+                aura_col = Palette.EMERALD if hand.label == "Left" else Palette.GOLD
+                palm_x, palm_y = hand.landmarks_px[9]
+                idx_x, idx_y = hand.landmarks_px[8]
+                spd_boost = min(1.0, hand.speed * 0.85)
+                self.pro.draw_glow(screen, idx_x, idx_y, 26 + int(spd_boost * 18), aura_col, alpha=80 + int(spd_boost * 75))
+                self.pro.draw_ring(screen, idx_x, idx_y, 10, (255, 255, 255), thickness=2, alpha=185)
 
-    def render_hands_and_vfx(
-        self,
-        screen: pygame.Surface,
-        active_hands: List[HandPhysicsState],
-        dt: float,
-    ) -> None:
-        # 1. El İskeleti & Işık İzleri
-        for hand in active_hands:
-            base_color = (0, 230, 255) if hand.label == "Left" else (255, 75, 195)
-            hot_color = (255, 230, 80)
+                spawn_n = 1 + int(spd_boost * 3)
+                if len(self.aura_particles) < 120:
+                    for _ in range(spawn_n):
+                        ox = idx_x if random.random() < 0.7 else palm_x
+                        oy = idx_y if random.random() < 0.7 else palm_y
+                        self.aura_particles.append(
+                            Particle(
+                                x=float(ox + random.uniform(-10, 10)),
+                                y=float(oy + random.uniform(-10, 10)),
+                                vx=random.uniform(-28, 28) + hand.vx * 28.0,
+                                vy=random.uniform(-45, 15) + hand.vy * 22.0,
+                                color=aura_col,
+                                size=random.uniform(2.0, 4.5),
+                                life=random.uniform(0.45, 0.85),
+                            )
+                        )
 
-            if self.visual_mode != VisualMode.PERFORMANCE_MINIMAL and len(hand.trail) > 2:
-                pts = list(hand.trail)
-                for i in range(1, len(pts)):
-                    ratio = i / len(pts)
-                    c = (
-                        int(base_color[0] * (1 - ratio) + hot_color[0] * ratio),
-                        int(base_color[1] * (1 - ratio) + hot_color[1] * ratio),
-                        int(base_color[2] * (1 - ratio) + hot_color[2] * ratio),
-                    )
-                    thickness = max(1, int(ratio * (13 if self.visual_mode == VisualMode.RTX_AI_CONCERT_STAGE else 9)))
-                    # RTX modunda dış parlama (Additive Bloom Halo)
-                    if self.visual_mode == VisualMode.RTX_AI_CONCERT_STAGE:
-                        glow_c = (c[0] // 3, c[1] // 3, c[2] // 3)
-                        pygame.draw.line(screen, glow_c, (pts[i - 1][0], pts[i - 1][1]), (pts[i][0], pts[i][1]), thickness + 8)
-                    pygame.draw.line(screen, c, (pts[i - 1][0], pts[i - 1][1]), (pts[i][0], pts[i][1]), thickness)
-
-            if self.visual_mode == VisualMode.PERFORMANCE_MINIMAL:
-                if len(hand.landmarks_px) > 8:
-                    tx, ty = hand.landmarks_px[8]
-                    pygame.draw.circle(screen, base_color, (tx, ty), 12, 3)
-                    pygame.draw.circle(screen, (255, 255, 255), (tx, ty), 4)
-            else:
-                for i1, i2 in HAND_CONNECTIONS:
-                    p1 = hand.landmarks_px[i1]
-                    p2 = hand.landmarks_px[i2]
-                    pygame.draw.line(screen, base_color, p1, p2, 3 if self.visual_mode == VisualMode.RTX_AI_CONCERT_STAGE else 2)
-                for idx, pt in enumerate(hand.landmarks_px):
-                    r = 9 if idx in (4, 8, 12, 16, 20) else 4
-                    col = hot_color if (idx == 8 and hand.speed > 1.2) else (255, 255, 255)
-                    pygame.draw.circle(screen, col, pt, r)
-                    pygame.draw.circle(screen, base_color, pt, r + 3, 2)
-
-        # 2. Şok Dalgaları
-        alive_waves = []
-        for sw in self.shockwaves:
-            sw.radius += (sw.max_radius - sw.radius) * min(1.0, dt * 11.0) + 125.0 * dt
-            sw.alpha -= dt * 2.3
-            if sw.alpha > 0.05:
-                w_thick = max(1, int(sw.alpha * 7))
-                if self.visual_mode == VisualMode.RTX_AI_CONCERT_STAGE:
-                    pygame.draw.circle(
-                        screen,
-                        (sw.color[0] // 3, sw.color[1] // 3, sw.color[2] // 3),
-                        (sw.x, sw.y),
-                        int(sw.radius),
-                        w_thick + 8,
-                    )
-                pygame.draw.circle(screen, sw.color, (sw.x, sw.y), int(sw.radius), w_thick)
-                if sw.label:
-                    lbl_surf = self.font_md.render(sw.label, True, (255, 255, 255))
-                    screen.blit(lbl_surf, (sw.x - lbl_surf.get_width() // 2, int(sw.y - sw.radius - 28)))
-                alive_waves.append(sw)
-        self.shockwaves = alive_waves
-
-        # 3. Partiküller
-        if self.visual_mode != VisualMode.PERFORMANCE_MINIMAL:
-            alive_particles = []
-            for p in self.particles:
+            alive_aura: List[Particle] = []
+            for p in self.aura_particles:
                 p.x += p.vx * dt
                 p.y += p.vy * dt
-                p.vy += 420.0 * dt
+                p.vx *= 0.93
+                p.vy *= 0.93
                 p.life -= dt * 1.85
                 if p.life > 0.05:
                     r = max(1, int(p.size * p.life))
-                    if self.visual_mode == VisualMode.RTX_AI_CONCERT_STAGE:
-                        pygame.draw.circle(
-                            screen,
-                            (p.color[0] // 3, p.color[1] // 3, p.color[2] // 3),
-                            (int(p.x), int(p.y)),
-                            r + 4,
-                        )
+                    c = (
+                        int(p.color[0] * min(1.0, p.life + 0.3)),
+                        int(p.color[1] * min(1.0, p.life + 0.3)),
+                        int(p.color[2] * min(1.0, p.life + 0.3)),
+                    )
+                    pygame.draw.circle(screen, c, (int(p.x), int(p.y)), r)
+                    alive_aura.append(p)
+            self.aura_particles = alive_aura
+
+        if self.show_hand_skeleton:
+            for hand in active_hands:
+                col = Palette.SKY if hand.label == "Left" else Palette.CORAL
+                for i1, i2 in HAND_CONNECTIONS:
+                    self.pro.draw_aa_line(screen, hand.landmarks_px[i1], hand.landmarks_px[i2], col, width=2, alpha=170)
+
+        alive_waves: List[Shockwave] = []
+        for sw in self.shockwaves:
+            sw.radius += (sw.max_radius - sw.radius) * min(1.0, dt * 10.5) + 95.0 * dt
+            sw.alpha -= dt * 2.4
+            if sw.alpha > 0.06:
+                self.pro.draw_ring(screen, sw.x, sw.y, int(sw.radius), sw.color, thickness=max(2, int(sw.alpha * 4)), alpha=int(sw.alpha * 220))
+                alive_waves.append(sw)
+        self.shockwaves = alive_waves
+
+        if self.visual_mode != VisualMode.PERFORMANCE_MINIMAL:
+            alive_p: List[Particle] = []
+            for p in self.particles:
+                p.x += p.vx * dt
+                p.y += p.vy * dt
+                p.vy += 320.0 * dt
+                p.life -= dt * 1.95
+                if p.life > 0.06:
+                    r = max(1, int(p.size * p.life))
                     pygame.draw.circle(screen, p.color, (int(p.x), int(p.y)), r)
-                    alive_particles.append(p)
-            self.particles = alive_particles
+                    alive_p.append(p)
+            self.particles = alive_p
 
-        # 4. Sahne Nabzı
         if self.stage_pulse > 0.02:
-            if self.visual_mode in (VisualMode.CINEMATIC_STAGE, VisualMode.CYBER_NEON_ONLY, VisualMode.RTX_AI_CONCERT_STAGE):
-                border_col = (
-                    int(min(255, self.last_hit_color[0] * self.stage_pulse)),
-                    int(min(255, self.last_hit_color[1] * self.stage_pulse)),
-                    int(min(255, self.last_hit_color[2] * self.stage_pulse)),
-                )
-                pygame.draw.rect(screen, border_col, (0, 0, self.width, self.height), int(8 * self.stage_pulse + 1))
-            self.stage_pulse = max(0.0, self.stage_pulse - dt * 3.2)
+            self.stage_pulse = max(0.0, self.stage_pulse - dt * 3.0)
 
-    def render_top_hud(
+    def render_bottom_spectrum(self, screen: pygame.Surface, spectrum_bands: Optional[np.ndarray], accent: Tuple[int, int, int] = Palette.SKY) -> None:
+        sw = min(420, self.width - 120)
+        spec_rect = pygame.Rect(self.width // 2 - sw // 2, self.height - 54, sw, 42)
+        self.pro.draw_spectrum_curve(screen, spec_rect, spectrum_bands, accent=accent)
+
+    def render_lobby(
         self,
         screen: pygame.Surface,
-        instrument_names: List[str],
+        instrument_keys: List[str],
         current_inst_idx: int,
-        scale_name: str,
+        rhythm,
+        active_hands: List[HandPhysicsState],
         fps: float,
-        looper_recording: bool,
-        looper_event_count: int,
-        looper_progress: float,
-        play_mode_name: str = "HIBRIT (Nota + Akor)",
-    ) -> List[Tuple[pygame.Rect, int]]:
-        capsule_rects: List[Tuple[pygame.Rect, int]] = []
+        camera_ready: bool,
+        spectrum_bands: Optional[np.ndarray],
+        dt: float,
+    ) -> Dict[str, object]:
+        is_portrait = self.height > self.width
+        ui_targets: Dict[str, object] = {
+            "inst_tabs": [],
+            "songs": [],
+            "diffs": [],
+            "start": None,
+            "settings": None,
+            "orient": None,
+            "hand_triggered_start": False,
+        }
+        cur_key = instrument_keys[current_inst_idx]
+        disp_name, hero_tag, hero_desc, accent = INSTRUMENT_DISPLAY_META.get(
+            cur_key, (cur_key.title(), "PERFORMANS SAHNESİ", "Müziğin ritmine katıl.", Palette.SKY)
+        )
 
-        top_bar = pygame.Surface((self.width, 74), pygame.SRCALPHA)
-        top_bar.fill((10, 14, 26, 205))
-        screen.blit(top_bar, (0, 0))
-        pygame.draw.line(screen, (0, 210, 255), (0, 74), (self.width, 74), 2)
+        # 1. ÜST NAVİGASYON BAR (Yatay 16:9 ve Dikey Kiosk 9:16 Tam Duyarlı)
+        if not is_portrait:
+            nav_rect = pygame.Rect(28, 18, self.width - 56, 58)
+            self.pro.draw_card(screen, nav_rect, bg_rgba=Palette.GLASS_DARK, radius=20)
 
-        n_inst = len(instrument_names)
-        margin_x = 12
-        mode_w = 152
-        settings_w = 122
-        gap = 6
-        avail_w = self.width - 2 * margin_x - mode_w - settings_w - 2 * gap
-        cap_w = (avail_w - gap * (n_inst - 1)) // n_inst
+            self.pro.draw_text(screen, "AIRBEAT", (nav_rect.x + 22, nav_rect.centery), size=19, weight="bold", color=Palette.TEXT_PRIMARY, align="midleft")
+            dot_col = Palette.EMERALD if camera_ready else Palette.GOLD
+            pygame.draw.circle(screen, dot_col, (nav_rect.x + 120, nav_rect.centery), 4)
+            self.pro.draw_text(screen, "Hazır" if camera_ready else "Kamera Yok", (nav_rect.x + 132, nav_rect.centery), size=12, weight="regular", color=Palette.TEXT_SECONDARY, align="midleft")
 
-        for i, name in enumerate(instrument_names):
-            rx = margin_x + i * (cap_w + gap)
-            ry = 12
-            rect = pygame.Rect(rx, ry, cap_w, 50)
-            capsule_rects.append((rect, i))
+            n_tabs = len(instrument_keys)
+            tab_w, tab_gap = 108, 8
+            tabs_x0 = self.width // 2 - (n_tabs * tab_w + (n_tabs - 1) * tab_gap) // 2 - 26
+            tab_y = nav_rect.y + 9
 
-            is_active = i == current_inst_idx
-            bg_col = (0, 175, 230) if is_active else (26, 34, 56)
-            border_col = (140, 245, 255) if is_active else (65, 85, 125)
+            orient_rect = pygame.Rect(nav_rect.right - 232, nav_rect.y + 9, 114, 40)
+            set_rect = pygame.Rect(nav_rect.right - 110, nav_rect.y + 9, 96, 40)
+        else:
+            # Dikey Kiosk (720x1280): 2 satırlı ferah başlık
+            nav_rect = pygame.Rect(24, 22, self.width - 48, 112)
+            self.pro.draw_card(screen, nav_rect, bg_rgba=Palette.GLASS_DARK, radius=22)
 
-            pygame.draw.rect(screen, bg_col, rect, border_radius=10)
-            pygame.draw.rect(screen, border_col, rect, width=3 if is_active else 1, border_radius=10)
+            self.pro.draw_text(screen, "AIRBEAT KIOSK", (nav_rect.x + 22, nav_rect.y + 28), size=20, weight="bold", color=Palette.TEXT_PRIMARY, align="midleft")
+            dot_col = Palette.EMERALD if camera_ready else Palette.GOLD
+            pygame.draw.circle(screen, dot_col, (nav_rect.x + 190, nav_rect.y + 28), 4)
+            self.pro.draw_text(screen, "Stüdyo Hazır" if camera_ready else "Kamera Bekleniyor", (nav_rect.x + 202, nav_rect.y + 28), size=12, weight="regular", color=Palette.TEXT_SECONDARY, align="midleft")
 
-            txt = self.font_xs.render(f"[{i+1}] {name}", True, (255, 255, 255) if is_active else (185, 205, 230))
-            screen.blit(txt, (rect.centerx - txt.get_width() // 2, rect.centery - txt.get_height() // 2))
+            orient_rect = pygame.Rect(nav_rect.right - 226, nav_rect.y + 10, 112, 36)
+            set_rect = pygame.Rect(nav_rect.right - 106, nav_rect.y + 10, 90, 36)
 
-        # Sağ Üst Yanı: [M] NOTA / AKOR MODU Butonu (98 = Nota/Akor Modu Değiştir)
-        mode_rect = pygame.Rect(self.width - margin_x - settings_w - gap - mode_w, 12, mode_w, 50)
-        capsule_rects.append((mode_rect, 98))
-        pygame.draw.rect(screen, (20, 95, 85), mode_rect, border_radius=10)
-        pygame.draw.rect(screen, (80, 250, 195), mode_rect, width=2, border_radius=10)
-        short_mode = play_mode_name.split(" ")[0]
-        m_txt = self.font_xs.render(f"[M] MOD: {short_mode}", True, (235, 255, 245))
-        screen.blit(m_txt, (mode_rect.centerx - m_txt.get_width() // 2, mode_rect.centery - m_txt.get_height() // 2))
+            n_tabs = len(instrument_keys)
+            tab_gap = 8
+            tab_w = (nav_rect.w - 32 - tab_gap * (n_tabs - 1)) // n_tabs
+            tabs_x0 = nav_rect.x + 16
+            tab_y = nav_rect.y + 58
 
-        # Sağ Üst: AYARLAR Butonu ([S] veya Tıkla)
-        set_rect = pygame.Rect(self.width - margin_x - settings_w, 12, settings_w, 50)
-        capsule_rects.append((set_rect, 99))  # 99 = Ayarlar Modalını Aç/Kapat
-        pygame.draw.rect(screen, (55, 35, 95), set_rect, border_radius=10)
-        pygame.draw.rect(screen, (210, 140, 255), set_rect, width=2, border_radius=10)
-        s_txt = self.font_xs.render("[S] AYARLAR", True, (255, 235, 255))
-        screen.blit(s_txt, (set_rect.centerx - s_txt.get_width() // 2, set_rect.centery - s_txt.get_height() // 2))
+        for i, ikey in enumerate(instrument_keys):
+            t_label, _, _, t_acc = INSTRUMENT_DISPLAY_META.get(ikey, (ikey.title(), "", "", Palette.SKY))
+            t_rect = pygame.Rect(tabs_x0 + i * (tab_w + tab_gap), tab_y, tab_w, 40)
+            ui_targets["inst_tabs"].append((t_rect, i))
+            is_sel = (i == current_inst_idx)
+            if is_sel:
+                self.pro.draw_card(
+                    screen,
+                    t_rect,
+                    bg_rgba=(t_acc[0] // 4, t_acc[1] // 4, t_acc[2] // 4, 235),
+                    border_rgba=(*t_acc, 195),
+                    radius=13,
+                    shadow=False,
+                    accent_glow=t_acc,
+                )
+                self.pro.draw_text(screen, t_label, t_rect.center, size=14, weight="bold", color=Palette.TEXT_PRIMARY, align="center")
+            else:
+                self.pro.draw_text(screen, t_label, t_rect.center, size=13 if is_portrait else 14, weight="semibold", color=Palette.TEXT_SECONDARY, align="center")
 
-        bot_h = 54
-        bot_y = self.height - bot_h
-        bot_bar = pygame.Surface((self.width, bot_h), pygame.SRCALPHA)
-        bot_bar.fill((10, 14, 26, 210))
-        screen.blit(bot_bar, (0, bot_y))
-        pygame.draw.line(screen, (50, 80, 130), (0, bot_y), (self.width, bot_y), 1)
+        ui_targets["orient"] = orient_rect
+        self.pro.draw_card(screen, orient_rect, bg_rgba=Palette.GLASS_LIGHT, radius=12, shadow=False)
+        self.pro.draw_text(
+            screen,
+            "Yatay 16:9" if is_portrait else "Dikey Kiosk",
+            orient_rect.center,
+            size=12,
+            weight="semibold",
+            color=Palette.SKY,
+            align="center",
+        )
 
-        left_info = f"[M] Mod: {play_mode_name}  |  [N] Nota Dili  |  [T] Sarki Rehberi  |  [G] Gam: {scale_name[:22]}"
-        l_surf = self.font_xs.render(left_info, True, (160, 230, 255))
-        screen.blit(l_surf, (18, bot_y + 18))
+        ui_targets["settings"] = set_rect
+        self.pro.draw_card(screen, set_rect, bg_rgba=Palette.GLASS_LIGHT, radius=12, shadow=False)
+        self.pro.draw_text(screen, "Ayarlar", set_rect.center, size=13, weight="semibold", color=Palette.TEXT_PRIMARY, align="center")
 
-        loop_x = self.width - 490
-        loop_w = 225
-        loop_rect = pygame.Rect(loop_x, bot_y + 14, loop_w, 26)
-        pygame.draw.rect(screen, (25, 32, 48), loop_rect, border_radius=6)
-        prog_w = int(loop_w * looper_progress)
-        prog_col = (255, 65, 95) if looper_recording else (0, 220, 150)
-        if prog_w > 2:
-            pygame.draw.rect(screen, prog_col, (loop_x, bot_y + 14, prog_w, 26), border_radius=6)
-        pygame.draw.rect(screen, (110, 140, 180), loop_rect, 1, border_radius=6)
+        # 2. MERKEZ OBSİDYEN SAHNE KARTI (Şarkı Seçimi + 3 Zorluk Seviyesi + Başlat)
+        if not is_portrait:
+            card_w, card_h = 740, 476
+            card_rect = pygame.Rect((self.width - card_w) // 2, 108, card_w, card_h)
+        else:
+            card_w, card_h = self.width - 48, 720
+            card_rect = pygame.Rect(24, 196, card_w, card_h)
 
-        loop_status = "REC" if looper_recording else f"LOOP ({looper_event_count})"
-        lt_surf = self.font_xs.render(f"[L] {loop_status} | [C] Sil", True, (255, 255, 255))
-        screen.blit(lt_surf, (loop_x + 10, bot_y + 19))
+        self.pro.draw_card(screen, card_rect, bg_rgba=(11, 15, 23, 226), border_rgba=(255, 255, 255, 38), radius=26)
 
-        fps_col = (80, 255, 140) if fps >= 45 else ((255, 210, 60) if fps >= 28 else (255, 80, 80))
-        right_info = f"Nota: {self.last_hit_note:<4} | {int(fps)} FPS | REAL WAV"
-        r_surf = self.font_xs.render(right_info, True, fps_col)
-        screen.blit(r_surf, (self.width - r_surf.get_width() - 18, bot_y + 18))
+        self.pro.draw_text(screen, hero_tag, (card_rect.centerx, card_rect.y + 30), size=12, weight="bold", color=accent, align="center")
+        self.pro.draw_text(screen, f"{disp_name} Sahnesi", (card_rect.centerx, card_rect.y + 64), size=34, weight="bold", color=Palette.TEXT_PRIMARY, align="center")
+        desc_show = hero_desc if not is_portrait else hero_desc[:68] + ("..." if len(hero_desc) > 68 else "")
+        self.pro.draw_text(screen, desc_show, (card_rect.centerx, card_rect.y + 102), size=13, weight="regular", color=Palette.TEXT_SECONDARY, align="center")
 
-        return capsule_rects
+        # Şarkı Kartları
+        matching_indices = rhythm.get_matching_song_indices(cur_key)
+        shown_indices = matching_indices[:3]
+        n_s = len(shown_indices)
 
-    def render_settings_modal(
-        self,
-        screen: pygame.Surface,
-        camera_index: int,
-        camera_status: str,
-        output_dev_name: str,
-        input_dev_name: str,
-        master_vol: float,
-        sensitivity: float,
-        scale_name: str,
-        naming_mode_name: str = "DO-RE-MI (Solfej)",
-        update_status: str = "Guncel",
-        has_update: bool = False,
-    ) -> Dict[str, pygame.Rect]:
+        if not is_portrait:
+            sc_gap = 14
+            sc_w = min(296, (card_w - 64 - sc_gap * max(0, n_s - 1)) // max(1, n_s))
+            sc_total_w = n_s * sc_w + max(0, n_s - 1) * sc_gap
+            sc_x0 = card_rect.centerx - sc_total_w // 2
+            sc_y = card_rect.y + 136
+            song_rects = [pygame.Rect(sc_x0 + pos_i * (sc_w + sc_gap), sc_y, sc_w, 88) for pos_i in range(n_s)]
+            diff_top_y = sc_y + 114
+        else:
+            # Dikey Kiosk: Geniş tam satır şarkı kartları
+            sc_w = card_w - 64
+            sc_x0 = card_rect.x + 32
+            sc_y = card_rect.y + 142
+            song_rects = [pygame.Rect(sc_x0, sc_y + pos_i * 98, sc_w, 86) for pos_i in range(n_s)]
+            diff_top_y = sc_y + max(1, n_s) * 98 + 22
+
+        for pos_i, s_idx in enumerate(shown_indices):
+            song = rhythm.songs[s_idx]
+            s_rect = song_rects[pos_i]
+            ui_targets["songs"].append((s_rect, s_idx))
+            is_cur = (s_idx == rhythm.song_idx)
+            self.pro.draw_card(
+                screen,
+                s_rect,
+                bg_rgba=(24, 32, 48, 235) if is_cur else (16, 21, 32, 195),
+                border_rgba=(*accent, 210) if is_cur else Palette.BORDER_SUBTLE,
+                radius=16,
+                border_w=2 if is_cur else 1,
+                shadow=False,
+                accent_glow=accent if is_cur else None,
+            )
+            if is_cur:
+                pygame.draw.circle(screen, accent, (s_rect.x + 20, s_rect.y + 25), 5)
+            title_x = s_rect.x + (34 if is_cur else 18)
+            self.pro.draw_text(screen, song.title, (title_x, s_rect.y + 14), size=17, weight="bold", color=Palette.TEXT_PRIMARY)
+            dur_m = int(song.duration_sec) // 60
+            dur_s = int(song.duration_sec) % 60
+            ev_count = len(song.get_events(rhythm.difficulty))
+            meta_txt = f"{song.bpm} BPM  ·  {dur_m}:{dur_s:02d}  ·  {ev_count} Hedef"
+            self.pro.draw_text(screen, meta_txt, (s_rect.x + 18, s_rect.y + 43), size=12, weight="regular", color=Palette.TEXT_SECONDARY)
+            sub_txt = "Seçili Parça · Stüdyo Stem" if is_cur else "Seçmek için tıkla"
+            self.pro.draw_text(screen, sub_txt, (s_rect.x + 18, s_rect.y + 63), size=11, weight="semibold", color=accent if is_cur else Palette.TEXT_MUTED)
+
+        # 3. ZORLUK SEVİYESİ SEÇİCİ (Çocuk / Kolay · Standart · Usta / Hızlı)
+        self.pro.draw_text(screen, "ZORLUK SEVİYESİ", (card_rect.centerx, diff_top_y), size=11, weight="bold", color=Palette.TEXT_MUTED, align="center")
+        d_keys = ["kolay", "orta", "zor"]
+        d_gap = 10
+        d_w = min(192, (card_w - 64 - 2 * d_gap) // 3)
+        d_total = 3 * d_w + 2 * d_gap
+        dx0 = card_rect.centerx - d_total // 2
+        dy = diff_top_y + 16
+        for di, dk in enumerate(d_keys):
+            d_prof = DIFFICULTY_PROFILES[dk]
+            d_col = d_prof["color"]
+            d_rect = pygame.Rect(dx0 + di * (d_w + d_gap), dy, d_w, 42)
+            ui_targets["diffs"].append((d_rect, dk))
+            is_d = (rhythm.difficulty == dk)
+            self.pro.draw_card(
+                screen,
+                d_rect,
+                bg_rgba=(d_col[0] // 4, d_col[1] // 4, d_col[2] // 4, 235) if is_d else (16, 21, 32, 195),
+                border_rgba=(*d_col, 215) if is_d else Palette.BORDER_SUBTLE,
+                radius=13,
+                border_w=2 if is_d else 1,
+                shadow=False,
+                accent_glow=d_col if is_d else None,
+            )
+            self.pro.draw_text(
+                screen,
+                d_prof["label"],
+                d_rect.center,
+                size=13,
+                weight="bold" if is_d else "semibold",
+                color=Palette.TEXT_PRIMARY if is_d else Palette.TEXT_SECONDARY,
+                align="center",
+            )
+
+        # Son performans özeti (varsa)
+        if rhythm.last_result is not None:
+            lr = rhythm.last_result
+            res_str = f"Son: {lr['score']:,} Puan · %{lr['accuracy']} İsabet ({lr.get('difficulty', '')})".replace(",", ".")
+            self.pro.draw_text(screen, res_str, (card_rect.centerx, card_rect.bottom - 114), size=12, weight="semibold", color=Palette.EMERALD, align="center")
+
+        # 4. PARLAYAN "PERFORMANSI BAŞLAT" BUTONU
+        start_rect = pygame.Rect(card_rect.centerx - 170, card_rect.bottom - 94, 340, 60)
+        ui_targets["start"] = start_rect
+
+        hand_over_start = False
+        for h in active_hands:
+            if len(h.landmarks_px) > 8:
+                ix, iy = h.landmarks_px[8]
+                px, py = h.landmarks_px[9]
+                if start_rect.inflate(24, 20).collidepoint(ix, iy) or start_rect.inflate(24, 20).collidepoint(px, py):
+                    hand_over_start = True
+                    break
+
+        if hand_over_start:
+            self.start_hover_progress = min(1.0, self.start_hover_progress + dt * 1.35)
+            if self.start_hover_progress >= 1.0:
+                self.start_hover_progress = 0.0
+                ui_targets["hand_triggered_start"] = True
+        else:
+            self.start_hover_progress = max(0.0, self.start_hover_progress - dt * 2.5)
+
+        self.pro.draw_card(
+            screen,
+            start_rect,
+            bg_rgba=(accent[0], accent[1], accent[2], 238),
+            border_rgba=(255, 255, 255, 180),
+            radius=18,
+            accent_glow=accent,
+        )
+        if self.start_hover_progress > 0.02:
+            fill_w = int((start_rect.w - 8) * self.start_hover_progress)
+            pygame.draw.rect(screen, (255, 255, 255), (start_rect.x + 4, start_rect.bottom - 7, fill_w, 4), border_radius=2)
+
+        tri_cx, tri_cy = start_rect.centerx - 102, start_rect.centery
+        tri_mask = np.zeros((24, 24), dtype=np.uint8)
+        cv2.fillPoly(tri_mask, [np.array([[6, 4], [20, 12], [6, 20]], dtype=np.int32)], 255, lineType=cv2.LINE_AA)
+        tri_surf = pygame.Surface((24, 24), pygame.SRCALPHA)
+        t_rgb = pygame.surfarray.pixels3d(tri_surf)
+        t_alp = pygame.surfarray.pixels_alpha(tri_surf)
+        t_rgb[:, :, 0] = 9
+        t_rgb[:, :, 1] = 13
+        t_rgb[:, :, 2] = 20
+        t_alp[:, :] = tri_mask.T
+        del t_rgb, t_alp
+        screen.blit(tri_surf, (tri_cx - 12, tri_cy - 12))
+
+        self.pro.draw_text(
+            screen,
+            "PERFORMANSI BAŞLAT",
+            (start_rect.centerx + 12, start_rect.centery),
+            size=17,
+            weight="bold",
+            color=(9, 13, 20),
+            align="center",
+            shadow=False,
+        )
+        self.pro.draw_text(
+            screen,
+            "Tıkla,  [SPACE] tuşuna bas  veya  elini butonun üzerinde tut",
+            (card_rect.centerx, card_rect.bottom - 17),
+            size=11,
+            weight="regular",
+            color=Palette.TEXT_MUTED,
+            align="center",
+        )
+
+        self.render_bottom_spectrum(screen, spectrum_bands, accent=accent)
+        self.pro.draw_text(screen, f"{int(fps)} FPS", (self.width - 28, self.height - 24), size=12, weight="regular", color=Palette.TEXT_MUTED, align="midright")
+        return ui_targets
+
+    def render_settings_modal(self, screen: pygame.Surface, settings_state: Dict) -> Dict[str, pygame.Rect]:
         buttons: Dict[str, pygame.Rect] = {}
-
         dim = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
-        dim.fill((6, 8, 16, 215))
+        dim.fill((6, 9, 15, 224))
         screen.blit(dim, (0, 0))
 
-        mw, mh = 780, 620
-        mx = (self.width - mw) // 2
-        my = (self.height - mh) // 2
+        mw = min(760, self.width - 44)
+        mh = 580
+        mx, my = (self.width - mw) // 2, (self.height - mh) // 2
         panel = pygame.Rect(mx, my, mw, mh)
+        self.pro.draw_card(screen, panel, bg_rgba=(13, 17, 26, 244), border_rgba=(255, 255, 255, 48), radius=24)
 
-        pygame.draw.rect(screen, (18, 24, 42), panel, border_radius=18)
-        pygame.draw.rect(screen, (0, 215, 255), panel, width=3, border_radius=18)
+        self.pro.draw_text(screen, "Stüdyo & Kiosk Ayarları", (mx + 28, my + 24), size=23, weight="bold", color=Palette.TEXT_PRIMARY)
+        self.pro.draw_text(screen, "Dikey/Yatay Kiosk ekranı, kamera optiği ve ses kanalları", (mx + 28, my + 56), size=13, weight="regular", color=Palette.TEXT_SECONDARY)
 
-        title = self.font_lg.render("SISTEM VE OYUN AYARLARI (SETTINGS)", True, (0, 235, 255))
-        screen.blit(title, (mx + 32, my + 18))
-
-        close_btn = pygame.Rect(mx + mw - 125, my + 16, 100, 40)
+        close_btn = pygame.Rect(mx + mw - 116, my + 24, 88, 40)
         buttons["close"] = close_btn
-        pygame.draw.rect(screen, (180, 45, 75), close_btn, border_radius=10)
-        c_txt = self.font_sm.render("KAPAT [S]", True, (255, 255, 255))
-        screen.blit(c_txt, (close_btn.centerx - c_txt.get_width() // 2, close_btn.centery - c_txt.get_height() // 2))
+        self.pro.draw_card(screen, close_btn, bg_rgba=(44, 24, 32, 230), border_rgba=(251, 113, 133, 120), radius=12, shadow=False)
+        self.pro.draw_text(screen, "Kapat", close_btn.center, size=14, weight="semibold", color=Palette.CORAL, align="center")
 
-        rows = [
-            ("camera", "1. Kamera Kaynagi:", f"Kamera #{camera_index} ({camera_status})", "Degistir >"),
-            ("audio_out", "2. Hoparlor / Kulaklik:", f"{output_dev_name}", "Cihaz Degistir >"),
-            ("test_sound", "3. Ses Cikis Testi:", "Hoparlorunuzden aninda bateri/akor sesi calar", "SESI TEST ET !"),
-            ("note_naming", "4. Nota Gosterim Dili:", f"{naming_mode_name} (Do-Re-Mi / C-D-E)", "Dil Degistir [N] >"),
-            ("visual_mode", "5. Gorunum / RTX Modu:", f"{VisualMode.NAMES[self.visual_mode]}", "Mod Degistir >"),
-            ("sensitivity", "6. El Vurus Hassasiyeti:", f"%{int(sensitivity * 100)} (Dokunma / Vurus Esigi)", "Hassasiyet >"),
-            ("volume", "7. Ana Ses Seviyesi:", f"%{int(master_vol * 100)}", "Ses Seviyesi >"),
-            ("scale", "8. Muzik Gam Kilidi:", f"{scale_name[:36]}", "Gam Degistir >"),
-            ("update", "9. Otomatik Guncelleme:", f"{update_status}", "SIMDI GUNCELLE [U]" if has_update else "KONTROL ET [U]"),
-        ]
+        tab_names = ["Ekran & Kamera", "Ses & Mikser", "Oyun & Sistem"]
+        tab_w = (mw - 76) // 3
+        tab_y = my + 92
+        for t_idx, t_name in enumerate(tab_names):
+            t_rect = pygame.Rect(mx + 28 + t_idx * (tab_w + 10), tab_y, tab_w, 38)
+            buttons[f"tab_{t_idx}"] = t_rect
+            is_sel = (self.settings_tab == t_idx)
+            self.pro.draw_card(
+                screen,
+                t_rect,
+                bg_rgba=(28, 42, 66, 235) if is_sel else (18, 23, 35, 195),
+                border_rgba=(*Palette.SKY, 180) if is_sel else Palette.BORDER_SUBTLE,
+                radius=11,
+                shadow=False,
+            )
+            self.pro.draw_text(screen, t_name, t_rect.center, size=13, weight="bold" if is_sel else "regular", color=Palette.TEXT_PRIMARY if is_sel else Palette.TEXT_SECONDARY, align="center")
 
-        start_y = my + 70
+        start_y = my + 146
         row_h = 54
-        for idx, (key, label_txt, val_txt, btn_txt) in enumerate(rows):
+
+        def draw_action_row(idx: int, key: str, title_txt: str, desc_txt: str, btn_txt: str, active: bool = False) -> None:
             ry = start_y + idx * row_h
-            row_rect = pygame.Rect(mx + 28, ry, mw - 56, 46)
-            pygame.draw.rect(screen, (28, 36, 62), row_rect, border_radius=10)
-            pygame.draw.rect(screen, (60, 85, 130), row_rect, width=1, border_radius=10)
+            rr = pygame.Rect(mx + 28, ry, mw - 56, 46)
+            self.pro.draw_card(screen, rr, bg_rgba=(18, 24, 36, 210), radius=13, shadow=False)
+            self.pro.draw_text(screen, title_txt, (rr.x + 16, rr.y + 6), size=14, weight="semibold", color=Palette.TEXT_PRIMARY)
+            self.pro.draw_text(screen, desc_txt[:46], (rr.x + 16, rr.y + 26), size=12, weight="regular", color=Palette.TEXT_SECONDARY)
+            ab = pygame.Rect(rr.right - 178, rr.y + 6, 166, 34)
+            buttons[key] = ab
+            self.pro.draw_card(
+                screen,
+                ab,
+                bg_rgba=(22, 65, 58, 230) if active else (28, 38, 56, 230),
+                border_rgba=(*Palette.EMERALD, 150) if active else (*Palette.SKY, 110),
+                radius=10,
+                shadow=False,
+            )
+            self.pro.draw_text(screen, btn_txt, ab.center, size=12, weight="semibold", color=Palette.TEXT_PRIMARY, align="center")
 
-            lbl_s = self.font_sm.render(label_txt, True, (170, 215, 255))
-            screen.blit(lbl_s, (row_rect.x + 16, row_rect.y + 12))
+        def draw_stepper_row(idx: int, dec_k: str, inc_k: str, title_txt: str, desc_txt: str, val_txt: str) -> None:
+            ry = start_y + idx * row_h
+            rr = pygame.Rect(mx + 28, ry, mw - 56, 46)
+            self.pro.draw_card(screen, rr, bg_rgba=(18, 24, 36, 210), radius=13, shadow=False)
+            self.pro.draw_text(screen, title_txt, (rr.x + 16, rr.y + 6), size=14, weight="semibold", color=Palette.TEXT_PRIMARY)
+            self.pro.draw_text(screen, desc_txt[:46], (rr.x + 16, rr.y + 26), size=12, weight="regular", color=Palette.TEXT_SECONDARY)
 
-            val_s = self.font_sm.render(val_txt, True, (255, 245, 150))
-            screen.blit(val_s, (row_rect.x + 225, row_rect.y + 12))
+            dec_btn = pygame.Rect(rr.right - 178, rr.y + 6, 36, 34)
+            inc_btn = pygame.Rect(rr.right - 48, rr.y + 6, 36, 34)
+            val_box = pygame.Rect(dec_btn.right + 6, rr.y + 6, inc_btn.left - dec_btn.right - 12, 34)
+            buttons[dec_k] = dec_btn
+            buttons[inc_k] = inc_btn
+            self.pro.draw_card(screen, dec_btn, bg_rgba=(28, 38, 56, 230), radius=9, shadow=False)
+            self.pro.draw_card(screen, inc_btn, bg_rgba=(28, 38, 56, 230), radius=9, shadow=False)
+            self.pro.draw_card(screen, val_box, bg_rgba=(12, 16, 24, 230), radius=9, shadow=False)
+            self.pro.draw_text(screen, "-", dec_btn.center, size=18, weight="bold", align="center")
+            self.pro.draw_text(screen, "+", inc_btn.center, size=18, weight="bold", align="center")
+            self.pro.draw_text(screen, val_txt, val_box.center, size=13, weight="bold", color=Palette.GOLD, align="center")
 
-            act_btn = pygame.Rect(row_rect.right - 168, row_rect.y + 5, 158, 36)
-            buttons[key] = act_btn
-            if key == "update" and has_update:
-                btn_col = (230, 120, 20)
-            elif key == "test_sound":
-                btn_col = (0, 175, 120)
-            else:
-                btn_col = (0, 140, 210)
-            pygame.draw.rect(screen, btn_col, act_btn, border_radius=8)
-            pygame.draw.rect(screen, (180, 240, 255), act_btn, width=1, border_radius=8)
-            b_s = self.font_xs.render(btn_txt, True, (255, 255, 255))
-            screen.blit(b_s, (act_btn.centerx - b_s.get_width() // 2, act_btn.centery - b_s.get_height() // 2))
+        if self.settings_tab == 0:
+            is_port = settings_state.get("is_portrait", False)
+            is_fs = settings_state.get("is_fullscreen", False)
+            cam_idx = settings_state.get("camera_index", 0)
+            cam_st = settings_state.get("camera_status", "Aktif")
+            cam_zoom = settings_state.get("camera_zoom", 1.0)
+            cam_rot = settings_state.get("camera_rotation", 0)
+            cam_mir = settings_state.get("camera_mirror", True)
 
-        footer = self.font_xs.render(
-            "Ipucu: Program her acilista GitHub'dan yeni guncellemeleri otomatik kontrol eder ve indirir.",
-            True,
-            (190, 210, 240),
-        )
-        screen.blit(footer, (mx + 32, my + mh - 28))
+            draw_action_row(0, "orient", "Ekran Yönü (Kiosk / Masaüstü)", "Dikey Kiosk (9:16)" if is_port else "Yatay Sahne (16:9)", "Dikey <-> Yatay [D]", active=is_port)
+            draw_action_row(1, "fullscreen", "Tam Ekran Kiosk Modu", "Çerçevesiz tam ekran", "Açık [F]" if is_fs else "Pencere [F]", active=is_fs)
+            draw_action_row(2, "camera", "Kamera Kaynağı", f"Kamera #{cam_idx} ({cam_st})", "Kaynağı Değiştir")
+            draw_stepper_row(3, "cam_zoom_dec", "cam_zoom_inc", "Dijital Yakınlaştırma", "Kadrajı merkeze odakla", f"{cam_zoom:.1f}x")
+            draw_action_row(4, "cam_rotate", "Kamera Açısı", f"Mevcut: {cam_rot}°", "90° Döndür")
+            draw_action_row(5, "cam_mirror", "Ayna Görüntüsü", "Hareketlerle aynı yön", "Açık" if cam_mir else "Kapalı", active=cam_mir)
+            draw_action_row(6, "visual_mode", "Sahne Atmosferi", VisualMode.NAMES[self.visual_mode], "Değiştir")
+
+        elif self.settings_tab == 1:
+            out_dev = settings_state.get("output_dev", "Varsayılan")
+            m_vol = settings_state.get("master_vol", 1.0)
+            b_vol = settings_state.get("backing_vol", 0.90)
+            draw_action_row(0, "audio_out", "Ses Çıkış Cihazı", str(out_dev), "Çıkışı Değiştir")
+            draw_stepper_row(1, "master_dec", "master_inc", "Ana Ses Seviyesi", "Genel çıkış gücü", f"%{int(round(m_vol * 100))}")
+            draw_stepper_row(2, "backing_dec", "backing_inc", "Şarkı & Stem Seviyesi", "Suno AI çoklu stem düzeyi", f"%{int(round(b_vol * 100))}")
+
+        else:
+            sens = settings_state.get("sensitivity", 1.0)
+            diff_lbl = settings_state.get("difficulty_label", "Standart")
+            u_stat = settings_state.get("update_status", "Güncel")
+            draw_action_row(0, "difficulty", "Oyun Zorluk Seviyesi", f"Seçili: {diff_lbl}", "Zorluk Değiştir [Z]")
+            draw_stepper_row(1, "sens_dec", "sens_inc", "El Algılama Hassasiyeti", "Yüksek değer daha yumuşak hareketleri algılar", f"%{int(round(sens * 100))}")
+            draw_action_row(2, "hand_skel", "El İskelet Çizgisi", "Test çizgileri", "Açık" if self.show_hand_skeleton else "Gizli (Temiz)", active=self.show_hand_skeleton)
+            draw_action_row(3, "update", "Yazılım Güncelleme", str(u_stat), "Kontrol Et")
+
         return buttons

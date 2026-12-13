@@ -1,48 +1,48 @@
-# 🎹 AirBeat Studio — Kiosk Edition
+# 🎸 AirBeat Studio — Commercial Pro & Kiosk Edition
 
-Kamera karşısında el ve parmak hareketlerinizle gerçek zamanlı olarak **7 farklı enstrüman** çalmanızı sağlayan, **Kiosk holografik kutu/ped arayüzlü**, düşük gecikmeli ve **otomatik güncellenen** masaüstü müzik stüdyosu.
+Web kamerası karşısında el hareketlerinizle gerçek stüdyo şarkılarını **Guitar Hero / Maestro VR / Synthesia** kalitesinde çalmanızı sağlayan, hem **Yatay Sahne (16:9)** hem de **Dikey Kiosk Totem (9:16)** ekranlarla tam uyumlu interaktif müzik oyunu.
 
 ---
 
-## 🚀 Tek Tıkla İndir ve Çalıştır (Kurulum Gerektirmez!)
+## ✨ Öne Çıkan Özellikler
 
-Bilgisayarınıza Python veya herhangi bir ek kütüphane kurmanıza gerek kalmadan hazır Windows paketini indirip hemen çalıştırabilirsiniz:
+- **5 Odaklı Performans Sahnesi (Saf Çoklu Stem Motoru):**
+  1. **Bateri (`[1]`)**: Bagetsiz doğal el vuruşları + daralan zamanlama halkaları (`drums` stem kontrolü)
+  2. **Gitar (`[2]`)**: 3D perspektifli Guitar Hero nota yolu + 2x SSAA mücevher notalar (`guitar` stem kontrolü)
+  3. **Piyano (`[3]`)**: 4 geniş buzlu cam bölge + Synthesia süzülen ışık blokları (`piano` stem kontrolü)
+  4. **Orkestra (`[4]`)**: Maestro şef halkaları + hacimsel sahne spot ışıkları + sol el crescendo (`strings` stem kontrolü)
+  5. **Cyber DJ (`[5]`)**: Ableton Handtracking tarzı yüzen enerji halkaları + sol el gerçek zamanlı **DJ Low-Pass Filter**
+- **3 Kademeli Zorluk Seviyesi (`[Z]` veya Lobi Seçici):**
+  - **Çocuk / Kolay:** Seyrek hedefler, yavaş süzülme, tam şerit toleransı ve yumuşak ses koruması
+  - **Standart:** Doğal insan kol/el ergonomisine uygun dengeli ritim akışı
+  - **Usta / Hızlı:** Hızlı Guitar Hero komboları, birebir şerit isabeti ve `1.5x` skor çarpanı
+- **Dikey Kiosk Totem (9:16) & Yatay Sahne (16:9) Desteği (`[D]`):**
+  - Dikey kurulmuş Kiosk monitörlerini otomatik algılar veya tek tuşla `720x1280` ↔ `1280x720` arasında geçiş yapar; kamera görüntüsünü basıklaştırmadan oran koruyucu merkez kırpma uygular ve ayarları `kiosk_config.json` içinde hatırlar.
+- **AirBeat Song Studio (`AirBeatSongStudio.exe` / `sarki_studyo.bat`):**
+  - Suno AI stem klasörlerini veya tek bir `.wav` şarkıyı (yapay zeka gerektirmeyen saf DSP HPSS algoritmasıyla stem'lerine ayırarak) otomatik analiz eder ve 3 zorluk seviyesiyle oyuna ekler.
+
+---
+
+## 🚀 Tek Tıkla İndir ve Çalıştır (Standalone EXE)
 
 👉 **[📥 AirBeatStudioKiosk-Windows-Portable.zip İndir (Son Sürüm)](https://github.com/yogruce/airbeat-studio-kiosk/releases/latest)**
 
-1. Yukarıdaki bağlantıdan `.zip` dosyasını indirin ve bir klasöre çıkartın.
-2. Klasör içindeki **`AirBeatStudioKiosk.exe`** veya **`kur_ve_baslat.bat`** dosyasına çift tıklayın!
-3. *(Alternatif olarak GitHub üzerinden ZIP olarak indirdiyseniz `kur_ve_baslat.bat` veya `baslat.bat` dosyasına çift tıklamanız yeterlidir; tüm kurulumu kendisi otomatik yapar.)*
+1. `.zip` paketini bir klasöre çıkartın.
+2. **`AirBeatStudioKiosk.exe`** dosyasına çift tıklayın (Python kurulumu gerektirmez).
+3. Yeni şarkı eklemek için aynı klasördeki **`AirBeatSongStudio.exe`** aracını çalıştırın.
+
+*(Kaynak koddan çalıştırmak için `baslat.bat` ve yeni şarkı eklemek için `sarki_studyo.bat` dosyalarını kullanabilirsiniz.)*
 
 ---
 
-## 🔄 Otomatik Güncelleme Sistemi (Auto-Update)
+## ⌨️ Kısayollar
 
-Programda yerleşik **Otomatik Güncelleme Motoru (`AutoUpdater`)** bulunur:
-- **Açılışta Otomatik Güncelleme:** Programı her açtığınızda arka planda GitHub deposunu (`yogruce/airbeat-studio-kiosk`) kontrol eder. Yeni bir revize veya özellik yayınlanmışsa otomatik olarak indirir, günceller ve kendini yeniden başlatır.
-- **Oyun İçi Güncelleme Kontrolü:** Oyun içindeyken **`[U]`** tuşuna basarak veya **`[S] AYARLAR -> 9. Otomatik Güncelleme -> KONTROL ET / ŞİMDİ GÜNCELLE`** butonuna tıklayarak anında son sürüme geçebilirsiniz.
-- **Tek Tıkla Güncelleme Aracı:** Klasördeki **`guncelle.bat`** dosyasına çift tıklayarak da istediğiniz zaman en güncel sürümü çekebilirsiniz.
-
----
-
-## 🎸 Enstrümanlar
-1. **Bateri (`[1]`)**: 5 parçalı holografik davul pedi + `[SPACE]` Kick pedalı
-2. **Gitar (`[2]`)**: Sol Kiosk akor/perde kutuları + sağ yatay tel vuruş alanı + Sustain
-3. **Piyano (`[3]`)**: 12 geniş neon tuş + 10 parmak polifonik basım + Sustain
-4. **Keman (`[4]`)**: Sol dikey nota skalası + sağ el yay kontrolü + kesintisiz Sustain
-5. **Çello (`[5]`)**: Derin bas yaylı çello skalası + kesintisiz Sustain
-6. **Saksafon (`[6]`)**: 6 perde parmak tuşu + nefes/enerji kontrolü
-7. **Orkestra Şefi / Maestro (`[7]`)**: Sağ el baton temposu + sol el dinamik crescendo kontrolü
-
-## ⌨️ Kısayol Tuşları
-- **`[1]` - `[7]`**: Enstrüman seçimi (veya üstteki kapsüllere el/fare ile dokunma)
-- **`[M]`**: Çalma Modu Değiştir (`SOLO NOTA` ↔ `AKOR` ↔ `HİBRİT`)
-- **`[N]`**: Nota Gösterim Dili (`DO-RE-Mİ` ↔ `C-D-E`)
-- **`[T]`**: Şarkı Rehberi Değiştir
-- **`[G]`**: Gam Kilidi (Scale Quantization) Değiştir
-- **`[S]`**: Ayarlar Ekranı (Kamera, Ses Çıkışı, Görsel Mod, Hassasiyet, Otomatik Güncelleme)
-- **`[U]`**: Güncellemeleri Şimdi Kontrol Et ve İndir
-- **`[V]`**: Görsel / Performans Modu Değiştir (Sade, AR Stüdyo, Sinematik, Neon, RTX AI Konser Sahnesi)
-- **`[L]` / `[C]`**: 4-Bar Live Looper Kayıt Aç-Kapat / Temizle
-- **`[F]`**: Tam Ekran (Fullscreen)
-- **`[ESC]`**: Çıkış
+- **`[SPACE]` / `[ENTER]`**: Lobide seçili şarkının performansını başlat (3-2-1 geri sayım)
+- **`[1]` – `[5]`**: Sahne / Enstrüman değiştir
+- **`[T]`**: Seçili enstrümanın şarkıları arasında geçiş yap
+- **`[Z]`**: Zorluk seviyesi değiştir (`Çocuk / Kolay` → `Standart` → `Usta / Hızlı`)
+- **`[D]`**: `Dikey Kiosk (9:16)` ↔ `Yatay Sahne (16:9)` ekran yönü değiştir
+- **`[F]`**: Tam Ekran (Fullscreen Kiosk)
+- **`[V]`**: Sahne atmosferi değiştir (Stüdyo Cam, Sinematik, Siber Uzay, AI Konser Sahnesi)
+- **`[S]`**: Stüdyo & Kiosk Ayarları
+- **`[ESC]`**: Performansı bitirip Lobiye dön / Çıkış

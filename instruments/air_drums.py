@@ -1,35 +1,33 @@
 """
-1. BATERİ MODÜLÜ (Air Drums)
-Ekranın alt ve üst kısımlarında yarı saydam 5 vurmalı bölge:
-- Sol Üst: HI-HAT
-- Sağ Üst: CRASH ZİLİ
-- Sol Alt: SNARE (Trampet)
-- Merkez Alt: KICK (Bas Davul)
-- Sağ Alt: FLOOR TOM
-Algılama: Parmak ucu / baget ucu ilgili bölgeye yüksek aşağı hızla (vy) girdiğinde
-veya bölge içinde vuruş (downstroke strike) yaptığında hız şiddetine (velocity) göre tetiklenir.
+AirBeat Studio — Pro Spatial Drums Stage (Sıfır Baget + Yavaş Daralan Halkalar + Saf Suno Stem)
+-----------------------------------------------------------------------------------------------
+- Sanal baget çizimi kesinlikle yoktur.
+- Sahte davul sample'ı çalmaz; doğrudan gerçek Suno drums.wav stem'ini yönetir.
+- 4 geniş ergonomik hedef + 3.5 saniyelik sakin yaklaşma halkaları (Video 1 Maestro hissi).
 """
+
+from __future__ import annotations
 
 from dataclasses import dataclass
 import time
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 import pygame
 
 from core.audio_engine import AudioEngine
 from core.hand_tracker import HandPhysicsState
 from core.looper import LiveLooper
-from ui.vfx_renderer import VFXRenderer, VisualMode
+from core.rhythm_game import RhythmGameEngine
+from ui.pro_ui import Palette
+from ui.vfx_renderer import VFXRenderer
 
 
 @dataclass
 class DrumPad:
     name: str
-    drum_key: str
     norm_x: float
     norm_y: float
     radius_px: int
     color: Tuple[int, int, int]
-    pan: float
     flash_timer: float = 0.0
 
 
@@ -39,27 +37,40 @@ class AirDrumsInstrument:
     def __init__(self, width: int = 1280, height: int = 720) -> None:
         self.width = width
         self.height = height
-        self.pads: List[DrumPad] = [
-            DrumPad("HI-HAT", "hihat", 0.20, 0.34, 78, (0, 235, 255), 0.20),
-            DrumPad("SNARE",  "snare", 0.31, 0.68, 86, (255, 70, 165), 0.35),
-            DrumPad("KICK",   "kick",  0.50, 0.77, 94, (255, 165, 30), 0.50),
-            DrumPad("TOM",    "tom",   0.69, 0.68, 86, (80, 250, 140), 0.65),
-            DrumPad("CRASH",  "crash", 0.80, 0.34, 78, (255, 235, 65), 0.80),
-        ]
-        # Her elin hangi pedin içinde olduğunu takip eder (bölgeye hızlı giriş vuruşunu yakalamak için)
         self.hand_inside: Dict[Tuple[str, int], float] = {}
+        self._build_pads()
 
-    def trigger_kick_pedal(self, audio: AudioEngine, vfx: VFXRenderer, looper: LiveLooper) -> None:
-        kick_pad = self.pads[2]
-        px = int(kick_pad.norm_x * self.width)
-        py = int(kick_pad.norm_y * self.height)
-        audio.trigger_drum("kick", velocity=0.95, pan=0.5)
-        looper.record_event(
-            "drum",
-            {"drum_key": "kick", "velocity": 0.95, "pan": 0.5, "px": px, "py": py, "color": kick_pad.color, "name": "KICK"},
-        )
-        vfx.spawn_hit_vfx(px, py, kick_pad.color, intensity=0.95, label="KICK")
-        kick_pad.flash_timer = 1.0
+    def resize(self, width: int, height: int) -> None:
+        self.width = width
+        self.height = height
+        self._build_pads()
+
+    def _build_pads(self) -> None:
+        is_p = self.height > self.width
+        r_side = 58 if is_p else 76
+        r_mid = 64 if is_p else 84
+        self.pads: List[DrumPad] = [
+            DrumPad("HI-HAT", 0.18 if is_p else 0.22, 0.44 if is_p else 0.46, r_side, Palette.SKY),
+            DrumPad("SNARE",  0.37 if is_p else 0.39, 0.62 if is_p else 0.66, r_mid,  Palette.CORAL),
+            DrumPad("TOM",    0.63 if is_p else 0.61, 0.62 if is_p else 0.66, r_mid,  Palette.EMERALD),
+            DrumPad("CRASH",  0.82 if is_p else 0.78, 0.44 if is_p else 0.46, r_side, Palette.GOLD),
+        ]
+
+    def trigger_kick_pedal(
+        self,
+        audio: AudioEngine,
+        vfx: VFXRenderer,
+        looper: LiveLooper,
+        rhythm: Optional[RhythmGameEngine] = None,
+    ) -> None:
+        if rhythm is None or not rhythm.is_playing:
+            return
+        ok, _, matched = rhythm.evaluate_hit(1, len(self.pads), require_lane_match=False, use_drum_pad=True)
+        pad_idx = rhythm.map_lane(matched.event, len(self.pads), use_drum_pad=True) if (ok and matched) else 1
+        pad = self.pads[pad_idx]
+        px, py = int(pad.norm_x * self.width), int(pad.norm_y * self.height)
+        pad.flash_timer = 1.0
+        vfx.spawn_hit_vfx(px, py, pad.color, intensity=0.9)
 
     def update_and_render(
         self,
@@ -69,62 +80,101 @@ class AirDrumsInstrument:
         vfx: VFXRenderer,
         looper: LiveLooper,
         dt: float,
+        rhythm: Optional[RhythmGameEngine] = None,
     ) -> None:
-        now = time.perf_counter()
+        if rhythm is None or not rhythm.enabled:
+            return
 
+        now = time.perf_counter()
+        pro = vfx.pro
+
+        # 1. El Vuruş Noktaları (Baget çizimi yok)
+        hit_points: List[Tuple[str, int, int, float, float]] = []
+        for hand in active_hands:
+            if len(hand.landmarks_px) <= 9:
+                continue
+            palm_x, palm_y = hand.landmarks_px[9]
+            idx_x, idx_y = hand.landmarks_px[8]
+            eff_vy = max(hand.vy, hand.fingers[1].vy)
+            eff_spd = max(hand.speed, hand.fingers[1].speed)
+            hit_points.append((f"{hand.label}_idx", idx_x, idx_y, eff_vy, eff_spd))
+            hit_points.append((f"{hand.label}_palm", palm_x, palm_y, eff_vy, eff_spd))
+
+        # 2. Zorluk Seviyesine Göre Yaklaşan Zamanlama Halkaları
+        lookahead = rhythm.recommended_lookahead
+        upcoming_pads = set()
+        visible = rhythm.get_visible_notes(len(self.pads), lookahead_beats=lookahead, past_beats=0.30, use_drum_pad=True)
+        for st, beats_left, pad_idx in visible:
+            if st.status != "pending":
+                continue
+            pad = self.pads[pad_idx]
+            px, py = int(pad.norm_x * self.width), int(pad.norm_y * self.height)
+            t_ratio = max(0.0, min(1.0, beats_left / lookahead))
+            app_r = int(pad.radius_px + t_ratio * 135)
+            in_window = beats_left <= 0.75
+            if in_window:
+                upcoming_pads.add(pad_idx)
+            ring_col = (255, 255, 255) if beats_left <= 0.35 else pad.color
+            ring_alpha = int(85 + (1.0 - t_ratio) * 165)
+            pro.draw_ring(screen, px, py, app_r, ring_col, thickness=4 if in_window else 2, alpha=ring_alpha, glow=in_window)
+
+        # 3. 4 Ergonomik Cam Hedef Padi & Sakin Hareket Algılama
         for pad_idx, pad in enumerate(self.pads):
             px = int(pad.norm_x * self.width)
             py = int(pad.norm_y * self.height)
-            pad.flash_timer = max(0.0, pad.flash_timer - dt * 4.5)
+            pad.flash_timer = max(0.0, pad.flash_timer - dt * 4.0)
 
-            for hand in active_hands:
-                if len(hand.landmarks_px) <= 8:
-                    continue
-                tx, ty = hand.landmarks_px[8]
-                dist = ((tx - px) ** 2 + (ty - py) ** 2) ** 0.5
-                key = (hand.label, pad_idx)
-                was_inside = key in self.hand_inside
-                last_hit = self.hand_inside.get(key, 0.0)
+            if rhythm.is_playing:
+                for pt_id, tx, ty, vy, spd in hit_points:
+                    dist = ((tx - px) ** 2 + (ty - py) ** 2) ** 0.5
+                    hand_key = (pt_id[:4], pad_idx)
+                    was_inside = (pt_id, pad_idx) in self.hand_inside
+                    last_hit = self.hand_inside.get(hand_key, 0.0)
 
-                if dist <= pad.radius_px * 1.12:
-                    # Tetikleme koşulu:
-                    # A) Pedin dışından içine giriş yapması VEYA
-                    # B) Pedin içindeyken aşağı hareket / vuruş yapması
-                    entering_pad = (not was_inside) and (hand.vy > 0.12 or hand.speed > 0.28)
-                    striking_inside = (hand.is_downstroke_strike or hand.vy > 0.55) and ((now - last_hit) > 0.12)
+                    # Geniş ve rahat vuruş alanı (hızlı kol savurma gerekmez!)
+                    if dist <= pad.radius_px * 1.25:
+                        gentle_enter = (not was_inside) and (vy > 0.05 or spd > 0.14)
+                        gentle_tap = (vy > 0.24) and ((now - last_hit) > 0.22)
+                        if (gentle_enter or gentle_tap) and ((now - last_hit) > 0.18):
+                            ok, _, matched = rhythm.evaluate_hit(
+                                pad_idx,
+                                len(self.pads),
+                                require_lane_match=True,
+                                max_lane_distance=1,
+                                use_drum_pad=True,
+                            )
+                            if ok and matched is not None:
+                                hit_p = self.pads[rhythm.map_lane(matched.event, len(self.pads), use_drum_pad=True)]
+                                hx, hy = int(hit_p.norm_x * self.width), int(hit_p.norm_y * self.height)
+                                hit_p.flash_timer = 1.0
+                                vfx.spawn_hit_vfx(hx, hy, hit_p.color, intensity=0.9)
+                            else:
+                                pad.flash_timer = max(pad.flash_timer, 0.55)
 
-                    if (entering_pad or striking_inside) and ((now - last_hit) > 0.11):
-                        vel = float(min(1.0, max(0.45, max(hand.vy, hand.speed) / 2.4)))
-                        audio.trigger_drum(pad.drum_key, velocity=vel, pan=pad.pan)
-                        looper.record_event(
-                            "drum",
-                            {"drum_key": pad.drum_key, "velocity": vel, "pan": pad.pan, "px": px, "py": py, "color": pad.color, "name": pad.name},
-                        )
-                        vfx.spawn_hit_vfx(px, py, pad.color, intensity=vel, label=pad.name)
-                        pad.flash_timer = 1.0
-                        self.hand_inside[key] = now
-                    elif not was_inside:
-                        self.hand_inside[key] = last_hit
-                else:
-                    if was_inside:
-                        del self.hand_inside[key]
+                            self.hand_inside[hand_key] = now
+                            self.hand_inside[(pt_id, pad_idx)] = now
+                        elif not was_inside:
+                            self.hand_inside[(pt_id, pad_idx)] = last_hit
+                    else:
+                        if was_inside:
+                            del self.hand_inside[(pt_id, pad_idx)]
 
-            # Ped Çizimi
-            r = int(pad.radius_px * (1.0 + 0.14 * pad.flash_timer))
-            if vfx.visual_mode != VisualMode.PERFORMANCE_MINIMAL:
-                pad_surf = pygame.Surface((r * 2 + 8, r * 2 + 8), pygame.SRCALPHA)
-                fill_alpha = int(45 + 135 * pad.flash_timer)
-                pygame.draw.circle(
-                    pad_surf,
-                    (pad.color[0], pad.color[1], pad.color[2], fill_alpha),
-                    (r + 4, r + 4),
-                    r,
-                )
-                screen.blit(pad_surf, (px - r - 4, py - r - 4))
+            is_ready = pad_idx in upcoming_pads
+            r = int(pad.radius_px * (1.0 + 0.10 * pad.flash_timer))
+            if pad.flash_timer > 0.1 or is_ready:
+                pro.draw_glow(screen, px, py, int(r * 1.35), pad.color, alpha=int(80 + 130 * pad.flash_timer))
 
-            border_col = (255, 255, 255) if pad.flash_timer > 0.3 else pad.color
-            pygame.draw.circle(screen, border_col, (px, py), r, 4 if pad.flash_timer > 0.2 else 3)
-            pygame.draw.circle(screen, pad.color, (px, py), int(r * 0.65), 1)
-
-            lbl = vfx.font_md.render(pad.name, True, (255, 255, 255))
-            screen.blit(lbl, (px - lbl.get_width() // 2, py - lbl.get_height() // 2))
+            pro.draw_ring(
+                screen,
+                px,
+                py,
+                r,
+                (255, 255, 255) if pad.flash_timer > 0.25 else pad.color,
+                thickness=3 if (pad.flash_timer > 0.2 or is_ready) else 2,
+                alpha=235,
+                fill_alpha=int(38 + 115 * pad.flash_timer + (28 if is_ready else 0)),
+                glow=(pad.flash_timer > 0.2),
+                fill_color=pad.color,
+            )
+            pro.draw_ring(screen, px, py, int(r * 0.62), pad.color, thickness=1, alpha=95)
+            pro.draw_text(screen, pad.name, (px, py), size=14, weight="bold", color=Palette.TEXT_PRIMARY, align="center")

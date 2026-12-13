@@ -7,3 +7,5 @@ dist/
 .env
 .venv/
 venv/
+kiosk_config.json
+.version

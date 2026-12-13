@@ -50,6 +50,22 @@ class AutoUpdater:
     def _has_git(self) -> bool:
         return (self.app_dir / ".git").is_dir() and (shutil.which("git") is not None)
 
+    def _has_local_changes(self) -> bool:
+        if not self._has_git():
+            return False
+        try:
+            res = subprocess.run(
+                ["git", "status", "--porcelain"],
+                cwd=str(self.app_dir),
+                capture_output=True,
+                text=True,
+                timeout=4,
+                check=False,
+            )
+            return res.returncode == 0 and bool(res.stdout.strip())
+        except Exception:
+            return False
+
     def _read_local_commit(self) -> str:
         if self.version_file.exists():
             try:
@@ -100,6 +116,12 @@ class AutoUpdater:
         with self._lock:
             self.local_commit = self._read_local_commit()
 
+        if self._has_local_changes():
+            with self._lock:
+                self.has_update = False
+                self.status_text = f"Yerel Test/Gelistirme ({self.local_commit})"
+            return {"ok": True, "has_update": False, "local_dev": True}
+
         remote_sha = ""
         remote_msg = ""
         try:
@@ -145,6 +167,12 @@ class AutoUpdater:
 
     def apply_update(self, on_progress: Optional[Callable[[str], None]] = None) -> bool:
         """GitHub'dan son sürümü indirir ve mevcut kurulumun üzerine yazar."""
+        if self._has_local_changes():
+            with self._lock:
+                self.has_update = False
+                self.status_text = "Yerel degisiklikler korundu (Test Modu)"
+            return False
+
         with self._lock:
             if self.is_updating:
                 return False

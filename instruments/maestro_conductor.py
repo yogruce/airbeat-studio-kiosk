@@ -1,37 +1,80 @@
 """
-7. ORKESTRA ŞEFİ MODÜLÜ (Maestro / Conductor Mode - Gerçek Baton Tutuşu & Kesintisiz Senfoni)
-- SAĞ EL (Conductor Baton / Şef Bageti): Sağ elin ucundan parlayan altın bir Orkestra Şefi Bageti uzanır.
-  Her aşağı vuruş (Downbeat) senfonik akor geçişini ve Timpani vuruşunu tetikler.
-  El havada hareket ettiği sürece senfoni orkestrası ASLA kesilmez, nefes alır ve uzar!
-- SOL EL (Crescendo & Katmanlar): Sol el yükseldikçe Yaylıların (Strings) üzerine
-  Fransız Kornoları (Brass) ve Timpani davulları eklenir.
+AirBeat Studio — Pro Maestro Orchestra Conductor Stage (1. Referans Video Tarzı!)
+--------------------------------------------------------------------------------
+- Kaba yarım daire çizgileri ve sahte MIDI orkestra sesi yoktur.
+- Doğrudan sahne üzerinde süzülen 2 zarif altın zamanlama halkası + uzun tutuşlarda
+  1. videodaki gibi yukarıdan inen altın sahne spot ışığı konisi (Golden Spotlight)!
+- Sol el yüksekliği doğrudan gerçek Suno orkestra stem'inin gürlüğünü (pp -> ff) yönetir.
 """
 
-from collections import deque
-import math
+from __future__ import annotations
+
 import time
-from typing import Deque, List, Optional
+from typing import List, Optional, Tuple
+import cv2
+import numpy as np
 import pygame
 
 from core.audio_engine import AudioEngine
 from core.hand_tracker import HandPhysicsState
 from core.looper import LiveLooper
+from core.rhythm_game import RhythmGameEngine
 from core.scale_quantizer import ScaleQuantizer
+from ui.pro_ui import Palette
 from ui.vfx_renderer import VFXRenderer
 
 
 class MaestroConductorInstrument:
     NAME = "MAESTRO"
 
+    TARGETS: List[Tuple[str, float, float, Tuple[int, int, int]]] = [
+        ("YAYLILAR & KORO", 0.34, 0.48, Palette.GOLD),
+        ("BAKIR & TİMPANİ", 0.66, 0.48, Palette.SKY),
+    ]
+
     def __init__(self, width: int = 1280, height: int = 720) -> None:
         self.width = width
         self.height = height
-        self.beat_index: int = 0
-        self.beat_times: Deque[float] = deque(maxlen=5)
-        self.current_bpm: int = 110
-        self.crescendo_level: float = 0.55
-        self.sustain_energy: float = 0.0
+        self.crescendo_level: float = 0.78
         self.last_beat_time: float = 0.0
+        self.target_flashes: List[float] = [0.0, 0.0]
+
+    def resize(self, width: int, height: int) -> None:
+        self.width = width
+        self.height = height
+
+    def _draw_spotlight_cone(
+        self,
+        screen: pygame.Surface,
+        cx: int,
+        cy: int,
+        color: Tuple[int, int, int],
+        intensity: float,
+    ) -> None:
+        """1. videodaki gibi sahne tavanından yumuşakça süzülüp zeminde eriyen hacimsel ışık konisi."""
+        surf = pygame.Surface((self.width, self.height), pygame.SRCALPHA)
+        mask = np.zeros((self.height, self.width), dtype=np.uint8)
+        top_y = 0
+        bot_y = min(self.height, cy + 220)
+        pts = np.array(
+            [[cx - 18, top_y], [cx + 18, top_y], [cx + 165, bot_y], [cx - 165, bot_y]],
+            dtype=np.int32,
+        )
+        cv2.fillPoly(mask, [pts], int(95 * intensity), lineType=cv2.LINE_AA)
+        mask = cv2.GaussianBlur(mask, (31, 31), 0)
+        # Üstte ve altta doğal dikey erime (sert yatay kesik çizgisi olmaz!)
+        y_norm = np.linspace(0.0, 1.0, self.height, dtype=np.float32)[:, None]
+        v_env = np.maximum(0.0, np.sin(np.clip(y_norm * 1.15, 0.0, 1.0) * np.pi)) ** 1.1
+        mask_faded = (mask.astype(np.float32) * v_env).astype(np.uint8)
+
+        rgb = pygame.surfarray.pixels3d(surf)
+        alp = pygame.surfarray.pixels_alpha(surf)
+        rgb[:, :, 0] = color[0]
+        rgb[:, :, 1] = color[1]
+        rgb[:, :, 2] = color[2]
+        alp[:, :] = mask_faded.T
+        del rgb, alp
+        screen.blit(surf, (0, 0))
 
     def update_and_render(
         self,
@@ -42,131 +85,102 @@ class MaestroConductorInstrument:
         vfx: VFXRenderer,
         looper: LiveLooper,
         dt: float,
+        rhythm: Optional[RhythmGameEngine] = None,
     ) -> None:
+        if rhythm is None or not rhythm.enabled:
+            return
+
         now = time.perf_counter()
-        chords = quantizer.get_chords()
+        pro = vfx.pro
+        self.target_flashes[0] = max(0.0, self.target_flashes[0] - dt * 3.2)
+        self.target_flashes[1] = max(0.0, self.target_flashes[1] - dt * 3.2)
 
         left_hand: Optional[HandPhysicsState] = None
         right_hand: Optional[HandPhysicsState] = None
-
         for h in active_hands:
             if h.label == "Left" or h.palm_x < 0.46:
                 left_hand = h
             else:
                 right_hand = h
-
         if right_hand is None and left_hand is not None and len(active_hands) == 1:
             right_hand = left_hand
 
-        # 1. Sol El Yüksekliği -> Crescendo
+        # 1. Sol El Yüksekliği -> Gerçek Suno Orkestra Stem Gürlüğü (Crescendo)
         if left_hand is not None:
-            target_cresc = float(max(0.20, min(1.0, 1.15 - left_hand.palm_y * 1.25)))
-            self.crescendo_level = 0.85 * self.crescendo_level + 0.15 * target_cresc
+            raw_c = max(0.25, min(1.0, 1.12 - left_hand.palm_y * 1.18))
+            self.crescendo_level = 0.88 * self.crescendo_level + 0.12 * raw_c
+        audio.stem_player.orchestra_expression = 0.52 + 0.62 * self.crescendo_level
 
-        # 2. Sağ El Baget (Baton) Çizimi, Vuruşu & Kesintisiz Senfoni Sustain
-        active_chord_name, active_chord_notes = chords[self.beat_index % len(chords)]
+        # Sol Kenar Zarif İnce Crescendo Ölçeği
+        meter_rect = pygame.Rect(34, int(self.height * 0.28), 44, int(self.height * 0.44))
+        pro.draw_card(screen, meter_rect, bg_rgba=(12, 16, 24, 195), radius=22)
+        fill_h = int((meter_rect.h - 16) * self.crescendo_level)
+        if fill_h > 8:
+            fill_r = pygame.Rect(meter_rect.x + 10, meter_rect.bottom - 8 - fill_h, meter_rect.w - 20, fill_h)
+            pygame.draw.rect(screen, Palette.GOLD, fill_r, border_radius=12)
+        dyn_tag = "ff" if self.crescendo_level > 0.75 else ("mf" if self.crescendo_level > 0.45 else "p")
+        pro.draw_text(screen, dyn_tag, (meter_rect.centerx, meter_rect.y - 16), size=15, weight="bold", color=Palette.GOLD, align="center")
 
-        if right_hand is not None:
-            if len(right_hand.landmarks_px) > 9:
-                px_p, py_p = right_hand.landmarks_px[9]
-                st_x, st_y = right_hand.stick_tip_px
-                pygame.draw.line(screen, (255, 225, 95), (px_p, py_p), (st_x, st_y), 6)
-                pygame.draw.line(screen, (255, 255, 255), (px_p, py_p), (st_x, st_y), 2)
-                pygame.draw.circle(screen, (255, 240, 120), (st_x, st_y), 11)
+        # 2. Video-1 Tarzı İki Sahne Hedefi + Altın Halkalar + Spot Konileri
+        lookahead = rhythm.recommended_lookahead
+        visible = rhythm.get_visible_notes(2, lookahead_beats=lookahead, past_beats=0.30)
+        holding = rhythm.update_sustain_holds(None, 2, bool(active_hands), dt)
 
-            if right_hand.is_downstroke_strike and (now - self.last_beat_time) > 0.22:
-                if self.beat_times:
-                    interval = now - self.beat_times[-1]
-                    if 0.22 <= interval <= 2.0:
-                        inst_bpm = int(60.0 / interval)
-                        self.current_bpm = int(0.6 * self.current_bpm + 0.4 * inst_bpm)
+        for idx, (sec_lbl, nx_f, ny_f, col) in enumerate(self.TARGETS):
+            cx = int(nx_f * self.width)
+            cy = int(ny_f * self.height)
+            fl = self.target_flashes[idx]
 
-                self.beat_times.append(now)
-                self.last_beat_time = now
-                self.beat_index = (self.beat_index + 1) % len(chords)
-                active_chord_name, active_chord_notes = chords[self.beat_index]
+            is_holding_here = (holding is not None and rhythm.map_lane(holding.event, 2) == idx)
+            if is_holding_here or fl > 0.15:
+                self._draw_spotlight_cone(screen, cx, cy, col, max(fl, 0.85 if is_holding_here else 0.0))
 
-                vel = float(min(1.0, max(0.60, right_hand.strike_velocity * (0.5 + 0.6 * self.crescendo_level))))
-                audio.trigger_maestro_beat(active_chord_notes, velocity=vel, richness=self.crescendo_level)
-                bx, by = right_hand.stick_tip_px
-                looper.record_event(
-                    "maestro",
-                    {
-                        "chord_notes": active_chord_notes,
-                        "velocity": vel,
-                        "richness": self.crescendo_level,
-                        "px": bx,
-                        "py": by,
-                        "chord_name": active_chord_name,
-                    },
-                )
-                vfx.spawn_hit_vfx(
-                    bx,
-                    by,
-                    (255, 215, 65),
-                    intensity=vel,
-                    label=f"Beat {(self.beat_index % 4) + 1} ({active_chord_name})",
-                )
-                self.sustain_energy = 1.0
-
-            baton_motion = min(1.0, max(right_hand.speed, right_hand.stick_speed) / 1.1)
-            if baton_motion > 0.05:
-                target_s = max(0.45, baton_motion) * (0.35 + 0.65 * self.crescendo_level)
-                self.sustain_energy = max(self.sustain_energy * 0.96, target_s)
-            else:
-                self.sustain_energy = max(0.0, self.sustain_energy - dt * 0.45)
-        else:
-            self.sustain_energy = max(0.0, self.sustain_energy - dt * 1.1)
-
-        if self.sustain_energy > 0.04:
-            root_midi = active_chord_notes[0]
-            root_freq = quantizer.midi_to_freq(root_midi)
-            audio.update_continuous(
-                active=True,
-                freq=root_freq,
-                volume=self.sustain_energy,
-                timbre="orchestra",
-                richness=self.crescendo_level,
-                chord_midis=active_chord_notes,
+            pro.draw_ring(
+                screen,
+                cx,
+                cy,
+                56,
+                (255, 255, 255) if fl > 0.25 else col,
+                thickness=3 if (fl > 0.2 or is_holding_here) else 2,
+                alpha=225,
+                fill_alpha=int(30 + 100 * fl + (45 if is_holding_here else 0)),
+                glow=(fl > 0.2 or is_holding_here),
+                fill_color=col,
             )
-        else:
-            audio.update_continuous(active=False)
+            pro.draw_ring(screen, cx, cy, 10, col, thickness=2, fill_alpha=180)
+            pro.draw_text(screen, sec_lbl, (cx, cy + 78), size=12, weight="semibold", color=Palette.TEXT_SECONDARY, align="center")
 
-        # 3. Senfonik Orkestra Yarım Daire Görselleştirmesi
-        cx = self.width // 2
-        cy = int(self.height * 0.72)
-        sections = [
-            ("STRINGS (Yaylilar)", math.pi * 0.82, math.pi * 0.58, (0, 225, 255), True),
-            ("BRASS & HORNS (Kornolar)", math.pi * 0.56, math.pi * 0.44, (255, 200, 50), self.crescendo_level > 0.35),
-            ("TIMPANI & PERC (Davullar)", math.pi * 0.42, math.pi * 0.18, (255, 80, 150), self.crescendo_level > 0.55),
-        ]
+        for st, beats_left, t_idx in visible:
+            if st.status != "pending":
+                continue
+            _, nx_f, ny_f, col = self.TARGETS[t_idx]
+            cx, cy = int(nx_f * self.width), int(ny_f * self.height)
+            t_ratio = max(0.0, min(1.0, beats_left / lookahead))
+            app_r = int(56 + t_ratio * 135)
+            in_win = beats_left <= 0.75
+            pro.draw_ring(
+                screen,
+                cx,
+                cy,
+                app_r,
+                (255, 255, 255) if beats_left <= 0.35 else col,
+                thickness=4 if in_win else 2,
+                alpha=int(80 + (1.0 - t_ratio) * 170),
+                glow=in_win,
+            )
 
-        arc_r = 285
-        for sec_name, a_start, a_end, col, is_engaged in sections:
-            mid_a = (a_start + a_end) * 0.5
-            lx = int(cx + math.cos(mid_a) * (arc_r + 35))
-            ly = int(cy - math.sin(mid_a) * (arc_r + 35))
-            draw_col = col if is_engaged else (70, 80, 100)
-
-            pts = []
-            for step in range(14):
-                ang = a_start + (a_end - a_start) * (step / 13.0)
-                pts.append((int(cx + math.cos(ang) * arc_r), int(cy - math.sin(ang) * arc_r)))
-            pygame.draw.lines(screen, draw_col, False, pts, 7 if is_engaged else 2)
-
-            s_txt = vfx.font_sm.render(sec_name, True, draw_col)
-            screen.blit(s_txt, (lx - s_txt.get_width() // 2, ly - 12))
-
-        if self.crescendo_level < 0.35:
-            dyn_label = "p (Pianissimo - Yumusak Yaylilar)"
-        elif self.crescendo_level < 0.65:
-            dyn_label = "mf (Mezzo-Forte - Yaylilar + Korno)"
-        else:
-            dyn_label = "ff (FORTISSIMO - Tam Senfoni + Timpani!)"
-
-        banner = vfx.font_md.render(
-            f"TEMPO: {self.current_bpm} BPM  |  AKOR: {active_chord_name}  |  DINAMIK: {dyn_label}",
-            True,
-            (255, 230, 110),
-        )
-        screen.blit(banner, (cx - banner.get_width() // 2, int(self.height * 0.14)))
+        # 3. Sakin Şef Vuruşu Algılama (Sahte nota çalmaz!)
+        if rhythm.is_playing and (now - self.last_beat_time) > 0.26:
+            for h in active_hands:
+                gentle_conduct = h.is_downstroke_strike or (abs(h.vy) > 0.28) or (h.speed > 0.42)
+                if gentle_conduct:
+                    pref_lane = 0 if h.palm_x < 0.5 else 1
+                    ok, _, matched = rhythm.evaluate_hit(pref_lane, 2, require_lane_match=False)
+                    if ok and matched is not None:
+                        hit_idx = rhythm.map_lane(matched.event, 2)
+                        _, nx_f, ny_f, col = self.TARGETS[hit_idx]
+                        hx, hy = int(nx_f * self.width), int(ny_f * self.height)
+                        self.target_flashes[hit_idx] = 1.0
+                        vfx.spawn_hit_vfx(hx, hy, col, intensity=0.92)
+                        self.last_beat_time = now
+                        break
