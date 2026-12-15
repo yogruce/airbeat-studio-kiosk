@@ -317,5 +317,12 @@ class AirBeatSongStudioApp(tk.Tk):
 
 
 if __name__ == "__main__":
+    import sys
+    if "--self-test" in sys.argv:
+        from scipy import ndimage, signal
+        import numpy as np
+        _ = signal.butter(2, 0.25)
+        _ = ndimage.uniform_filter1d(np.ones(16, dtype=np.float32), size=3)
+        sys.exit(0)
     app = AirBeatSongStudioApp()
     app.run() if hasattr(app, "run") else app.mainloop()

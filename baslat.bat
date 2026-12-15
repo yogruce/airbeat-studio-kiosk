@@ -16,8 +16,17 @@ if exist "AirBeatStudioKiosk.exe" (
     goto :RUN_EXE
 )
 
-:: 2. Python Sanal Ortami Kontrolu (Ilk Kurulum - Python 3.12 / 3.11 oncelikli)
-if not exist .venv\Scripts\python.exe (
+:: 2. Python Sanal Ortami Kontrolu (Baska PC'den kopyalanmis bozuk .venv'i de otomatik onarir!)
+set "VENV_OK=0"
+if exist .venv\Scripts\python.exe (
+    .venv\Scripts\python.exe -c "import sys" >nul 2>&1
+    if not errorlevel 1 set "VENV_OK=1"
+)
+if "%VENV_OK%"=="0" (
+    if exist .venv (
+        echo [BILGI] Baska bilgisayardan tasinmis sanal ortam algilandi, bu PC icin yenileniyor...
+        rmdir /s /q .venv >nul 2>&1
+    )
     echo [BILGI] Ilk kullanim algilandi, sanal ortam hazirlaniyor...
     py -3.12 -m venv .venv >nul 2>&1
     if errorlevel 1 (

@@ -120,7 +120,9 @@ class HandTracker:
         self.model_path = get_resource_path(os.path.join("core", "hand_landmarker.task"))
         self._ensure_model()
 
-        base_options = mp_python.BaseOptions(model_asset_path=self.model_path)
+        with open(self.model_path, "rb") as f:
+            model_bytes = f.read()
+        base_options = mp_python.BaseOptions(model_asset_buffer=model_bytes)
         options = mp_vision.HandLandmarkerOptions(
             base_options=base_options,
             running_mode=mp_vision.RunningMode.VIDEO,

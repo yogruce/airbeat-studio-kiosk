@@ -165,7 +165,9 @@ class VFXRenderer:
         seg_path = get_resource_path(os.path.join("core", "selfie_segmenter.tflite"))
         if os.path.exists(seg_path):
             try:
-                base_opts = mp_python.BaseOptions(model_asset_path=seg_path)
+                with open(seg_path, "rb") as f:
+                    seg_bytes = f.read()
+                base_opts = mp_python.BaseOptions(model_asset_buffer=seg_bytes)
                 opts = mp_vision.ImageSegmenterOptions(
                     base_options=base_opts,
                     running_mode=mp_vision.RunningMode.VIDEO,

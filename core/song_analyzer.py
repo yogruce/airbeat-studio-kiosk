@@ -89,9 +89,22 @@ def load_audio_stereo(path: str, target_sr: int = TARGET_SR) -> Tuple[np.ndarray
         import pygame
 
         if not pygame.mixer.get_init():
-            pygame.mixer.pre_init(target_sr, -16, 2, 512)
-            pygame.mixer.init()
-        snd = pygame.mixer.Sound(path)
+            try:
+                pygame.mixer.pre_init(target_sr, -16, 2, 512)
+                pygame.mixer.init()
+            except pygame.error:
+                prev_drv = os.environ.get("SDL_AUDIODRIVER")
+                os.environ["SDL_AUDIODRIVER"] = "dummy"
+                try:
+                    pygame.mixer.pre_init(target_sr, -16, 2, 512)
+                    pygame.mixer.init()
+                finally:
+                    if prev_drv is None:
+                        os.environ.pop("SDL_AUDIODRIVER", None)
+                    else:
+                        os.environ["SDL_AUDIODRIVER"] = prev_drv
+        with open(path, "rb") as f:
+            snd = pygame.mixer.Sound(file=f)
         arr = pygame.sndarray.array(snd)
         init_freq, _, _ = pygame.mixer.get_init()
         if arr.dtype == np.int16:
